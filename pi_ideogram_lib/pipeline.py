@@ -153,7 +153,7 @@ def _quant_formats_present(sd: dict) -> set:
   return quant_formats_present(sd)
 
 
-def _load_transformer_from_file(path: Path, device: torch.device, dtype: torch.dtype) -> Ideogram4Transformer:
+def _load_transformer_from_file(path: Path, device: torch.device, dtype: torch.dtype, *, model_class=Ideogram4Transformer, config_class=Ideogram4Config) -> Ideogram4Transformer:
   """Build the official DiT and load a single-file checkpoint (BF16 / NF4 / FP8).
 
   SPEED: the model skeleton is constructed on a META device so torch never
@@ -171,9 +171,11 @@ def _load_transformer_from_file(path: Path, device: torch.device, dtype: torch.d
   if Path(path).suffix.lower() == '.gguf':
     raise RuntimeError('This extension has no verified Ideogram GGUF layout loader. Select a compatible safetensors checkpoint.')
   sd, file_meta = _load_file_with_metadata(path)
-  config = Ideogram4Config()
+  config = config_class()
   if "input_proj.weight" in sd:
     config.in_channels = int(sd["input_proj.weight"].shape[1])
+  if hasattr(config, 'ref_in_channels') and 'ref_latent_proj.weight' in sd:
+    config.ref_in_channels = int(sd['ref_latent_proj.weight'].shape[1])
   config.llm_features_dim = 4096 * len(QWEN3_VL_ACTIVATION_LAYERS)
 
   # MODERN QUANT FORMATS - int8_tensorwise (+convrot), convrot_w4a4, nvfp4,
@@ -201,10 +203,14 @@ def _load_transformer_from_file(path: Path, device: torch.device, dtype: torch.d
     # Construction is milliseconds; serialise it and the threads stop colliding.
     with _MODEL_BUILD_LOCK:
       with ctx:
-        model = Ideogram4Transformer(config)
+        model = model_class(config)
     model.to_empty(device="cpu")
     reinit_rope_buffers(model)
     missing, unexpected = model.load_state_dict(sd, strict=False, assign=True)
+    # Comfy can store an optional attention backend preference on each block.
+    # Forge chooses the active backend; these descriptors contain no weights.
+    hints = {f'layers.{i}.attention.comfy_attention.config' for i in range(len(model.layers))}
+    unexpected = [k for k in unexpected if k not in hints]
     unexpected = [k for k in unexpected if not k.endswith(".comfy_quant")]
     if unexpected:
       raise RuntimeError(layout_mismatch_message(unexpected, path.name))
@@ -221,7 +227,7 @@ def _load_transformer_from_file(path: Path, device: torch.device, dtype: torch.d
 
   with _MODEL_BUILD_LOCK:
     with torch.device("meta"):
-      model = Ideogram4Transformer(config)
+      model = model_class(config)
   # DTYPE, before any storage exists. Ideogram4RMSNorm does torch.ones(dim) and
   # nn.Linear defaults likewise, so a freshly built skeleton is FLOAT32 - and
   # the fp8 branch below loads with copy_ (assign=False), which keeps the

@@ -2,6 +2,12 @@ Project Invisible — Ideogram 4 for Forge Neo
 Copyright 2026 Project Invisible contributors.
 Extension contributions are licensed under Apache License 2.0.
 
+Ideogram 4.6 model, caption verification, latent statistics, schedule, reference
+packing, sampling and Snapback are adapted from the Apache-2.0 inference code at
+https://github.com/ideogram-oss/ideogram4.6/tree/8d4685de27e2ba222dee8c757842c923f4cbb67d
+Changes integrate Forge model loading, memory management, prompt caching and progress.
+Model weights are distributed separately under Ideogram's model agreement.
+
 Includes/adapts Ideogram 4 inference components from ideogram-oss/ideogram4,
 licensed under Apache License 2.0:
 https://github.com/ideogram-oss/ideogram4

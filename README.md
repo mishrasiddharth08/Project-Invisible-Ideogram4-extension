@@ -1,157 +1,63 @@
-# Project Invisible — Ideogram 4 for Forge Neo
+# Project Invisible — Ideogram 4 and 4.6 dev for Forge Neo
 
-**Ideogram 4 in Forge's familiar workflow. No separate generation tab or extra Python environment.**
+One extension for Ideogram 4 generation and Ideogram 4.6 generation/editing, using Forge's checkpoint selector, prompts, Generate button and gallery. This unofficial project uses a compatibility bridge; complete native Forge backend integration is not claimed.
 
-[Installation](#beginner-installation) · [Models](#model-files) · [Step-by-step usage](#step-by-step-usage) · [UI tour](#ui-tour) · [Update safety](UPDATE_SAFETY.md) · [Technical notes](docs/TECHNICAL.md)
+## Installation
 
-## The Project Invisible idea
+1. Use [Forge Neo's `neo` branch](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo), then close Forge.
+2. Download this repository with **Code → Download ZIP** and extract it.
+3. Name the folder `project-invisible-ideogram-4` and put it inside `extensions`.
+4. Check: `extensions/project-invisible-ideogram-4/scripts/engine.py`.
+5. Start Forge and refresh its browser page with **Ctrl+F5**.
 
-Use Forge's normal checkpoint selector, prompt, Generate button and image folders.
-Occasional Ideogram choices live in Forge **Settings**, with optional Quicksettings. The extension adds no accordion.
-“Invisible” means familiar—not hiding downloads, errors or limitations.
-This is an independent community extension, not an official Ideogram product.
-
-See [current blueprint acceptance status](docs/INTEGRATION_STATUS.md) for the exact
-integration limits and tests. Full native-pipeline compliance is not claimed.
-
-## Features and testing status
-
-- **Text-to-image:** tested with local weights on the author's NVIDIA system.
-- **Image-to-image:** experimental latent regeneration, tested in a standalone GPU check. Editing stays in Forge's **img2img** tab.
-- **Native controls:** normal prompts, dimensions, seeds, batch and denoising controls. Recipes, adapters and setup live in Forge Settings.
-- **Progress:** current-image and overall-batch bars; starting gradient, evolving previews, actual final image.
-- **Memory:** streaming/offloading, cached prompt features and safe release of cached models when switching checkpoints.
-- **Downloads:** manual installation through source links in Forge Settings. Generate never downloads models.
-- **Adapters and acceleration:** compatible LoRA controls remain available. Enable Forge's existing **Spectrum Integrated** controls to use its installed native Spectrum implementation.
-
-Automated tests do not prove every GPU, model file or Forge version works.
-AMD/ROCm is **not hardware-validated here**. DirectML/Vulkan are not implemented.
-No promise is made for every VRAM size.
-
-## Beginner installation
-
-1. Stop Forge completely.
-2. Choose **Code → Download ZIP** on this repository.
-3. Extract and rename the folder to `project-invisible-ideogram-4`.
-4. Place it inside `sd-webui-forge-classic/extensions/`.
-5. Avoid double nesting. The correct path ends with:
-   `extensions/project-invisible-ideogram-4/scripts/engine.py`.
-6. Start Forge normally. The extension does not install or upgrade shared packages.
-7. Refresh your browser with **Ctrl+F5** after updates.
+Keep one installed copy. Shared dependencies are not automatically upgraded. Download models manually.
 
 ## Model files
 
-**Weights are not included.** Open **Settings → Ideogram 4 setup & advanced** for source links, variants and destination folders.
+| Component | Example filename | Forge folder |
+|---|---|---|
+| 4.6 checkpoint | `ideogram_4.6_bf16.safetensors` | `models/Stable-diffusion` |
+| 4.0 checkpoint | `ideogram4_fp8_scaled.safetensors` | `models/Stable-diffusion` |
+| 4.0 unconditional partner | `ideogram4_unconditional_fp8_scaled.safetensors` | `models/Stable-diffusion` |
+| Compatible Qwen3-VL-8B encoder | `qwen3vl_8b_bf16.safetensors` | `models/text_encoder` |
+| Complete FLUX.2 VAE | `flux2-vae.safetensors` | `models/VAE` |
+| Optional adapters | Compatible LoRA/LoKr safetensors | `models/Lora` |
 
-| Component | Forge folder |
+Sources: [4.6 Comfy](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy), [4.0 Comfy](https://huggingface.co/Comfy-Org/Ideogram-4). Accept their access/license conditions. 4.6 uses one checkpoint, without a 4.0 unconditional partner. See the [format/testing matrix](docs/QUANTIZATION.md) and [measurements](BENCHMARKS.md).
+
+## Generate or edit
+
+Select **ideogram4**, your checkpoint, and the encoder/VAE under **VAE / Text Encoder**. Open **txt2img**, leave Negative prompt empty and Hires. fix off. Start at **1024×1024**, batch **1**, Euler:
+
+| Model | Starting steps / CFG |
 |---|---|
-| Ideogram 4 conditional checkpoint | `models/Stable-diffusion` |
-| Unconditional checkpoint for separate-model guidance | `models/Stable-diffusion` |
-| Compatible Qwen3-VL-8B text encoder for Ideogram 4 | `models/text_encoder` |
-| Compatible complete Flux2 VAE | `models/VAE` |
-| Optional compatible adapters | `models/Lora` |
+| 4.0 Default | 20 / 7 |
+| 4.6 dev | 12 / 1 |
 
-Existing subfolders are searched. Do not substitute an unrelated encoder or VAE.
-An explicitly selected compatible unconditional replacement adapter can replace
-the separate guidance model. Gray requires a manual creator download.
-Review original licenses before downloading. Generate never silently fetches weights.
+Example: `A bookshop at dusk, warm window light, with a sign reading "OPEN LATE".`
 
-## UI tour
+For **4.6 editing**, upload one picture in **img2img**, set dimensions and write: `Change the coat to dark green; keep everything else the same.` Its denoising slider is not edit strength. Steps work; more do not guarantee better quality. [4.0 img2img differs](docs/IDEOGRAM4_LEGACY.md#using-an-existing-image-img2img).
 
-Use Forge\'s normal txt2img/img2img pages. There is no extension accordion.
-Open **Settings → Ideogram 4 compatibility** for recipes and adapters, or
-**Settings → Ideogram 4 setup & advanced** for model links and policies.
-Click **Apply settings**; selected options can also be added to Quicksettings.
+### Faster 4K output
 
-## Step-by-step usage
+For the shortest wait, leave **Magic Prompt** off. In **Settings**, search for **Ideogram 4.6 render mode**, choose **Fast output (1024 px + Lanczos)**, and apply settings. Then set Width and Height to your final size and press **Generate**. On our RTX 5090, 12 steps took **18 s at 3840 × 2160** and **20 s at 4096 × 4096**. A fresh server took **32.7 s** for UHD. A warm repeat took **4.3 s**, and the same prompt with a new seed took **3.7 s**. Forge draws a smaller image and enlarges it. Choose **Native** for finer detail. A **4-step native UHD** preview also worked without an adapter in **28 s**. Use **12 steps** for a final render, especially for lettering.
 
-1. **Install** — stop Forge, download the ZIP, rename the folder to `project-invisible-ideogram-4` and place it in `extensions/` (no double nesting).
-2. **Model files** — open **Settings → Ideogram 4 setup & advanced** and follow the source links; download weights manually into the Forge folders listed below.
-3. **Select preset + checkpoint** — pick **ideogram4** in the preset selector and your conditional checkpoint in the checkpoint selector.
-4. **Configure (optional)** — use Forge Settings for optional recipes/adapters. Start with Euler, an empty Negative prompt, batch **1** and a modest image size.
-5. **Generate** — press Forge's normal **Generate** button. Two progress bars track the current image and the overall batch; evolving previews appear while sampling and the final image lands in the gallery after VAE decoding.
+## Optional adapters and Magic Prompt
 
-Ideogram temporarily enables Forge's native preview transport while it runs,
-even if global live previews were disabled, and restores your preference afterward.
-Intermediate previews show the predicted clean picture using Forge's installed
-lightweight Flux2 RGB preview coefficients, without repeated VAE decodes. They
-refresh at most once a second (or after the next completed step); the final image
-is fully VAE-decoded only once. Selecting an Ideogram checkpoint
-sets both native samplers to Euler. LoRA tags accept unique native aliases such
-as `Gray`, as well as exact filenames; ambiguous names are refused.
-An enabled separate Refiner adds its own generation stage and may change pixels;
-disable that Refiner for a clean Ideogram-only comparison.
+Compatible **image and Qwen conditioning LoRA/ordinary LoKr** use tags such as `<lora:local-name:0.7>`. Separate image/text adapters can be combined. Unsupported targets/decompositions fail clearly. [Adapter details](docs/IDEOGRAM4_AND_46_GUIDE.md#image-and-text-conditioning-adapters).
 
-### Using an existing image (img2img)
+**Magic Prompt** is a separate local caption enhancer, off by default. Put `qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors` in `models/Lora`, with matching official **`system_prompts.json`** and **`generation_config.json`** beside it. Use a complete encoder with vision and an unquantized generation head. Enable **Settings → Ideogram 4.6 Magic Prompt**, or use its native tag at weight **1**. No API key or automatic downloads. [Setup/restrictions](docs/IDEOGRAM4_AND_46_GUIDE.md#magic-prompt-assets-and-behavior).
 
-![img2img flow](docs/img/img2img-flow.svg)
+## Memory and limits
 
-Use Forge's normal **img2img** tab with its upload and denoising controls. Lower strength preserves more of the source; zero preserves the resized source; one starts from noise. **Inpainting/masks, latent-only resizing and native instruction editing are unsupported.**
+Start small before 4K. **Settings → Ideogram 4.6 high resolution → VAE decode mode → Auto** selects memory-aware tiled decoding; tiles can change pixels. Offloading saves VRAM using RAM/transfers. Previews are estimates.
 
-## First generation
+No masks/inpainting, multiple references, native Hires. fix, negative conditioning or variation seeds. Support does not guarantee every conversion/GPU. See the [technical guide](docs/IDEOGRAM4_AND_46_GUIDE.md), [compatibility matrix](docs/QUANTIZATION.md) and [update safety](UPDATE_SAFETY.md). Keep a working backup.
 
-1. Select **ideogram4** in Forge's UI preset selector.
-2. Select your compatible **conditional** checkpoint.
-3. Open **txt2img**, enter a prompt, select **Euler** and leave Negative prompt empty.
-4. Start with batch **1** and a modest image size. Optional recipes are in Forge Settings.
-5. Press Forge's normal **Generate** button.
+## What worked on our RTX 5090
 
-For an existing image, use **img2img** and its normal upload/denoising controls.
-Lower strength preserves more of the source; zero preserves the resized source;
-one starts from noise. **Inpainting/masks, latent-only resizing and native
-instruction editing are unsupported.**
+Ideogram 4.6 generated a native 3840 × 2160 image in **70 seconds** and a native 4096 × 4096 image in **3 min 40 s**. Both used 12 steps, the installed FlashAttention 2 kernel, an INT8 checkpoint and an INT8 text encoder. BF16 generation, single-image editing, image and text-encoder LoRA/LoKr, and local Magic Prompt with BF16 or INT8 also passed. INT4 worked as a text encoder with Magic Prompt off. Other GPU models and several compressed formats still need testing. [Measurements and community comparisons](BENCHMARKS.md) · [Format-by-format results](docs/QUANTIZATION.md)
 
-## Progress and memory
+## Credits and licenses
 
-Preview transitions affect display only, not saved pixels. A new sampling stage
-requires completed model steps; one-second polling cannot guarantee a new image
-every second. The final image appears after VAE decoding.
-
-Offloading lowers VRAM pressure but uses system RAM and transfers, which can slow
-generation. Active generation is not killed by a checkpoint change; cleanup occurs
-at a safe boundary. Private Spectrum/First Block Cache approximations are disabled.
-Forge's built-in Spectrum is connected through its real UnetPatcher hook; no private
-forecaster is used. It is approximate and can change image details. Very short
-recipes may finish before warmup allows any cached steps. See [Spectrum integration](docs/NATIVE_SPECTRUM.md), [measurements](MEASURED-MEMORY-PREVIEW.md) and
-[GPU limitations](GPU-COMPATIBILITY.md).
-
-## Isolation and Forge updates
-
-Extension code stays in its own folder. It does not rewrite Forge core files,
-install shared dependencies or modify other extensions. Runtime integration still
-shares Forge's Python, PyTorch and UI APIs.
-
-**Future compatibility cannot be guaranteed.** Keep a known-working backup outside
-Forge. The release's `verify_integrity.py` detects changed, missing or added source
-files; it does not freeze Forge or automatically restore anything.
-Read [UPDATE_SAFETY.md](UPDATE_SAFETY.md) and [ISOLATION.md](ISOLATION.md).
-
-## If something goes wrong
-
-Restart Forge, verify the model files and try one small image. If the problem
-follows an update, run the integrity check and consult your known-working backup.
-
-Open a GitHub issue with Forge version/commit, operating system, GPU/VRAM/RAM,
-model/encoder/VAE names, image size, recipe, steps, enabled adapters/acceleration,
-reproduction steps and the complete relevant traceback.
-
-**Remove private paths, prompts, tokens and personal images before posting.**
-
-## License and credits
-
-Extension code: [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for Ideogram
-inference components, Qwen tokenizer assets and acknowledgments. Models and
-upstream projects retain their own licenses.
-
-## Special Thanks
-
-- [**r/sdforall**](https://www.reddit.com/r/sdforall/) - community discussion and testing
-- [**r/SECourses**](https://www.reddit.com/r/SECourses/) - community discussion and testing
-- [**r/malcolmrey**](https://www.reddit.com/r/malcolmrey/) - community discussion and testing
-- [**Haoming02 / sd-webui-forge-classic (neo branch)**](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) - the Forge Neo tree this extension targets
-- [**ComfyUI**](https://github.com/comfyanonymous/ComfyUI) - reference for upstream sampler/scheduler coverage
-- The **Forge / AUTOMATIC1111 community** - for the extension ecosystem this plugs into
-
-Special thanks to [u/malcolmrey and the r/malcolmrey community](https://www.reddit.com/r/malcolmrey/) and the [r/SECourses community](https://www.reddit.com/r/SECourses/) for support and inspiration.
-
-Thank you to the Forge Neo, Diffusers, Qwen, DeGrid, Spectrum and wider open-source communities.
+[Apache 2.0 code](LICENSE), [component notices](NOTICE); separate model licenses apply. Thanks to [Ideogram](https://github.com/ideogram-oss/ideogram4.6), Forge Neo, ComfyUI, Qwen, FLUX.2 and Diffusers. Organization was inspired by [aoleg/forge-neo-ideogram](https://github.com/aoleg/forge-neo-ideogram); wording describes our implementation. Community thanks: [r/sdforall](https://www.reddit.com/r/sdforall/), [r/SECourses](https://www.reddit.com/r/SECourses/), [r/malcolmrey](https://www.reddit.com/r/malcolmrey/).

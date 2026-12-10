@@ -42,6 +42,45 @@ import torch.nn as nn
 TAG = "[Invisible-I4]"
 
 
+def _lora_side_path(x, output, a, b, scale, budget):
+  """Bound FP32 adapter activations without changing weight/compute precision.
+
+  A separate result preserves the base module's output. Factors are already
+  request-owned/resident; only activation rows are chunked. The normal small
+  call stays a single GEMM pair with no Python loop.
+  """
+  rows = x.numel() // x.shape[-1]
+  in_features, rank, out_features = x.shape[-1], a.shape[0], b.shape[0]
+  bytes_per_row = max(4 * (in_features + rank), 4 * (rank + out_features),
+                      (4 + output.element_size()) * out_features)
+  if x.ndim < 2 or rows * bytes_per_row <= budget:
+    side = (x.to(torch.float32) @ a.t()) @ b.t()
+    return output + (side * scale).to(output.dtype)
+  chunk = max(1, int(budget // bytes_per_row))
+  result = torch.empty_like(output, memory_format=torch.contiguous_format)
+
+  def accumulate(inputs, base, target):
+    for start in range(0, inputs.shape[0], chunk):
+      end = start + chunk
+      side = (inputs[start:end].to(torch.float32) @ a.t()) @ b.t()
+      side.mul_(scale)
+      torch.add(base[start:end], side.to(output.dtype), out=target[start:end])
+      del side
+
+  try:
+    inputs = x.view(-1, in_features)
+    base = output.view(-1, out_features)
+  except RuntimeError:
+    # Do not let reshape silently allocate a full activation copy for a
+    # noncontiguous batched input. Slice its last two dimensions directly.
+    import itertools
+    for index in itertools.product(*(range(size) for size in x.shape[:-2])):
+      accumulate(x[index], output[index], result[index])
+  else:
+    accumulate(inputs, base, result.view(-1, out_features))
+  return result
+
+
 def _lokr_factors(sides: dict):
   """(w1, w2) for a plain LoKr module, or None if this is not one.
 
@@ -77,10 +116,17 @@ class RuntimeLoraAdapter:
   """
 
   def __init__(self, model: nn.Module, lora_sd: dict, strength: float = 1.0,
-               name: str = "runtime") -> None:
+               name: str = "runtime", factor_device=None, activation_budget_bytes=None) -> None:
     self._model = model
     self._name = name
     self._strength = float(strength)
+    # A resident model may temporarily be parked on CPU for text/VAE work.
+    # Keep request-owned factors on its actual sampling device when requested.
+    # Streaming callers leave this unset to retain bounded CPU storage.
+    self._factor_device = torch.device(factor_device) if factor_device is not None else None
+    self._activation_budget_bytes = activation_budget_bytes
+    if activation_budget_bytes is not None and activation_budget_bytes <= 0:
+      raise ValueError('Adapter activation budget must be positive')
     self._handles: list = []
     self._pairs: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
     self._lokr: dict[str, tuple[torch.Tensor, torch.Tensor, float]] = {}
@@ -173,7 +219,7 @@ class RuntimeLoraAdapter:
         ref = next(mod.parameters(), None)
         if ref is None:
           ref = next(iter(mod.buffers()), None)
-        device = ref.device if ref is not None else torch.device("cpu")
+        device = self._factor_device or (ref.device if ref is not None else torch.device("cpu"))
         a = A.to(device=device, dtype=torch.float32)
         b = B.to(device=device, dtype=torch.float32)
       except Exception:
@@ -189,6 +235,8 @@ class RuntimeLoraAdapter:
         # Resident trunks take a no-copy .to() path on their existing device.
         a = _a.to(device=x.device)
         b = _b.to(device=x.device)
+        if self._activation_budget_bytes is not None and not torch.is_grad_enabled():
+          return _lora_side_path(x, output, a, b, _s, self._activation_budget_bytes)
         side = (x.to(torch.float32) @ a.t()) @ b.t()
         return output + (side * _s).to(output.dtype)
 
@@ -206,7 +254,7 @@ class RuntimeLoraAdapter:
         ref = next(mod.parameters(), None)
         if ref is None:
           ref = next(iter(mod.buffers()), None)
-        device = ref.device if ref is not None else torch.device("cpu")
+        device = self._factor_device or (ref.device if ref is not None else torch.device("cpu"))
       except Exception:
         continue
       m1, n1 = w1.shape

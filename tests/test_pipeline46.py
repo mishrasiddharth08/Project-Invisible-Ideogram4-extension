@@ -1,0 +1,174 @@
+"""Small CPU checks of the real 4.6 sampling and reference path."""
+import ast
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import torch
+from PIL import Image
+
+from pi_ideogram_lib import pipeline46 as p46
+from pi_ideogram_lib.latent_norm46 import get_latent_norm
+
+
+class Tokenizer:
+    def __init__(self):
+        self.messages = []
+
+    def __call__(self, text, **kwargs):
+        self.messages.append(text)
+        return {'input_ids': torch.tensor([[1, 2, 3]])}
+
+
+class Memory:
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
+
+
+class Model:
+    config = SimpleNamespace(in_channels=128)
+
+    def __init__(self):
+        self.times = []
+        self.caches = []
+
+    def __call__(self, **kwargs):
+        self.times.append(kwargs['t'].clone())
+        if 'text_cache' in kwargs:
+            self.caches.append(kwargs['text_cache'])
+        return kwargs['x'] * 0.125 + 0.25 + kwargs['llm_features'].float().mean() * 0.001
+
+
+def pipe():
+    obj = object.__new__(p46.Ideogram46Pipeline)
+    obj.config = p46.Ideogram4_6PipelineConfig()
+    obj.device = torch.device('cpu')
+    obj.dtype = torch.float32
+    obj.memory = Memory()
+    obj.conditional_transformer = Model()
+    obj.text_encoder = SimpleNamespace(tokenizer=Tokenizer())
+    obj.caption_verifier = p46.CaptionVerifier()
+    obj.latent_shift, obj.latent_scale = get_latent_norm()
+    obj.autoencoder = SimpleNamespace(encoder=lambda x: torch.zeros(1, 64, x.shape[-2] // 8, x.shape[-1] // 8))
+    obj._encode_text = lambda *args: torch.zeros(1, 3, 1)
+    obj._decode = lambda z, **kwargs: z.clone()
+    return obj
+
+
+def test_prompt_templates_and_reference_packing():
+    obj = pipe()
+    image = Image.new('RGB', (256, 256))
+    inputs = obj._build_inputs(['change coat to green'], [[image]], 256, 256)
+    assert obj.text_encoder.tokenizer.messages[-1] == '<|im_start|>user\nchange coat to green<|im_end|>\n'
+    assert inputs['cond_len'] == 3 + 64
+    assert inputs['ref_latents'].shape == (1, 323, 512)
+    assert (inputs['indicator'][0, 3:67] == 5).all()
+    assert (inputs['indicator'][0, 67:] == 2).all()
+    assert inputs['position_ids'][0, 3].tolist() == [3, 3, 3]
+    obj._build_inputs(['a cat'], [[]], 256, 256)
+    assert obj.text_encoder.tokenizer.messages[-1].endswith('<|im_start|>assistant\n')
+
+
+def test_reference_normalization_and_patch_order():
+    obj = pipe()
+    latents, grid = obj._encode_reference_image(Image.new('RGB', (256, 256)))
+    # Independently construct the normalized 32-channel VAE grid then 4x4 tokens.
+    shift, scale = get_latent_norm()
+    norm = (-shift / scale).reshape(2, 2, 32).permute(2, 0, 1).repeat(1, 16, 16)
+    expected = norm.reshape(1, 32, 8, 4, 8, 4).permute(0, 2, 4, 3, 5, 1).reshape(64, 512)
+    torch.testing.assert_close(latents, expected)
+    assert grid == (8, 8)
+
+
+def test_sampling_cfg_free_callbacks_cache_and_cancel():
+    obj = pipe()
+    steps = []
+    result = obj('a cat', width=256, height=256, num_steps=3, seed=12,
+                 step_callback=lambda *args: steps.append(args), snapback=False)
+    assert result.shape == (1, 256, 128)
+    assert steps == [(1, 3), (2, 3), (3, 3)]
+    assert len(obj.conditional_transformer.times) == 3
+    assert all(cache is obj.conditional_transformer.caches[0] for cache in obj.conditional_transformer.caches)
+    again = obj('a cat', width=256, height=256, num_steps=3, seed=12, snapback=False)
+    torch.testing.assert_close(result, again, rtol=0, atol=0)
+    assert obj.conditional_transformer.caches[0] is not obj.conditional_transformer.caches[3]
+    before = len(obj.conditional_transformer.times)
+    with pytest.raises(InterruptedError):
+        obj('a cat', width=256, height=256, cancel_callback=lambda: True)
+    assert len(obj.conditional_transformer.times) == before
+
+
+def test_reference_edits_use_noise_not_image_blending():
+    obj = pipe()
+    image = Image.new('RGB', (256, 256))
+    result = obj('change coat', reference_images=[[image]], width=256, height=256,
+                 seed=4, num_steps=2, snapback=False)
+    assert result.shape == (1, 256, 128)
+    assert len(obj.conditional_transformer.times) == 2
+    with pytest.raises(ValueError, match='one reference'):
+        obj('change coat', reference_images=[[image, image]], width=256, height=256)
+
+
+def test_prompt_feature_cache_skips_encoder_and_keeps_seed_outputs_exact(monkeypatch):
+    obj = pipe()
+    encodes, uploads = [], []
+    obj.memory.ensure_text_encoder_on_device = lambda: uploads.append(True)
+    obj._encode_text = lambda *args: (encodes.append(True) or torch.ones(1, 3, 2))
+    def generate(seed=9, prompt='a cat', width=256, refs=None):
+        return obj(prompt, width=width, height=256, num_steps=2, seed=seed,
+                   reference_images=refs, snapback=False)
+    generate()
+    warm = generate(seed=10)
+    assert len(encodes) == len(uploads) == 1
+    assert obj._prompt_feature_cache_hit
+    assert obj._prompt_feature_cache[2].device.type == 'cpu'
+    assert obj._prompt_feature_cache[2].shape == (1, 3, 2)
+    obj._prompt_feature_cache = None
+    cold = generate(seed=10)
+    torch.testing.assert_close(warm, cold, rtol=0, atol=0)
+    assert len(encodes) == 2
+    generate(prompt='a dog')
+    generate(prompt='a dog', width=512)
+    generate(prompt='a dog', width=512, refs=[[Image.new('RGB', (256, 256))]])
+    assert len(encodes) == 5
+    # References are encoded afresh; their pixels do not affect Qwen text features.
+    generate(prompt='a dog', width=512, refs=[[Image.new('RGB', (256, 256), 'red')]])
+    assert len(encodes) == 5
+    # Same text with a different packed reference length must miss.
+    generate(prompt='a dog', width=512, refs=[[Image.new('RGB', (512, 256))]])
+    assert len(encodes) == 6
+    # The entry belongs to this pipeline's current encoder object.
+    obj.text_encoder = SimpleNamespace(tokenizer=Tokenizer())
+    generate(prompt='a dog', width=512, refs=[[Image.new('RGB', (512, 256))]])
+    assert len(encodes) == 7
+    other = pipe()
+    assert getattr(other, '_prompt_feature_cache', None) is None
+    monkeypatch.setattr(p46.Ideogram4Pipeline, 'unload', lambda self: None)
+    obj.unload()
+    assert obj._prompt_feature_cache is None
+
+
+def test_upstream_sampling_and_reference_parity():
+    source = Path(__file__).parents[2] / 'ideogram46-upstream/src/ideogram4/pipeline_ideogram4_6.py'
+    if not source.exists():
+        pytest.skip('optional upstream checkout absent')
+    tree = ast.parse(source.read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'Ideogram4_6Pipeline')
+    namespace = dict(vars(p46))
+    exec(compile('from __future__ import annotations\n' + ast.unparse(cls), str(source), 'exec'), namespace)
+    official = namespace['Ideogram4_6Pipeline']
+    obj = pipe()
+    reference = Image.new('RGB', (256, 256))
+    for refs in ([[]], [[reference]]):
+        expected_inputs = official._build_inputs(obj, ['a cat'], refs, 256, 256)
+        actual_inputs = obj._build_inputs(['a cat'], refs, 256, 256)
+        for key in expected_inputs:
+            if isinstance(expected_inputs[key], torch.Tensor):
+                torch.testing.assert_close(actual_inputs[key], expected_inputs[key], rtol=0, atol=0)
+            else:
+                assert actual_inputs[key] == expected_inputs[key]
+        expected = official.__call__(obj, 'a cat', reference_images=refs, width=256, height=256,
+                                     num_steps=4, seed=9, snapback=False)
+        actual = obj('a cat', reference_images=refs, width=256, height=256,
+                     num_steps=4, seed=9, snapback=False)
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)

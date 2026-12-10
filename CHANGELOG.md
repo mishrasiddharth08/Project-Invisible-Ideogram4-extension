@@ -1,13 +1,28 @@
+# Ideogram 4.6 dev support | 2026-12-10
+
+- Select either Ideogram 4 or 4.6 in the existing Forge checkpoint selector.
+- Generate 4.6 images and edit one reference in img2img.
+- The 4.6 width and height controls follow the model resolution limits. Optional local Magic Prompt expands instructions using Qwen3-VL.
+- Speed up high-resolution 4.6 attention on compatible Forge SageAttention setups using the existing FlashAttention 2 installation. Tested native UHD and 4096-square at 12 steps.
+- The [compatibility and performance guide](docs/IDEOGRAM4_AND_46_GUIDE.md) lists the tested formats and hardware.
+
+# Native sampler handoff — 2026-10-23
+
+- Preserve selected native sampler/scheduler controls; configuration presets no longer hit an Euler-only rejection.
+- Execute installed sigma samplers through an explicit flow-to-VE bridge, including native img2img latent entry, previews and truthful metadata.
+- Validate schedules and fail explicitly for unsupported model-specific contracts; no silent fallback.
+- Live RTX 5090 checks: iPNDM/SGM Uniform and Heun/Karras txt2img; Euler/Simple img2img, with saved outputs.
+
 # Native Spectrum preview — 2026-10-23
 
 - Repair native live-preview delivery when the global preview switch is off; restore other models' preferences after the job.
 - Avoid duplicate final VAE decode and throttle intermediate preview decoding to one per second.
-- Show clean endpoint estimates without changing sampled pixels; keep both progress bars visible rather than overlapping.
+- Show clean endpoint estimates without changing sampled pixels; use Forge's single native progress bar.
 - Use the installed Forge Flux2 RGB preview coefficients with correct Ideogram unpacking; avoid per-step VAE transfers/decodes.
-- Select Euler in both native tabs on Ideogram checkpoint selection and resolve unique native LoRA aliases such as Gray.
+- Resolve unique native LoRA aliases such as Gray. The later sampler handoff supersedes the initial Euler-only selection policy.
 - Use Forge Neo's installed Spectrum and existing controls; remove private forecasting.
 - Move extension controls to native Settings; no extension accordion.
-- Improve two-bar progress, developing previews, final-image handoff and model-switch cleanup.
+- Supersede the earlier dual-bar UI request with native percentage/ETA progress, developing previews, final-image handoff and model-switch cleanup.
 - Validate request compatibility early and report failures honestly.
 - Include native Spectrum regression tests and an explicit full-weight GPU check.
 - Keep model acquisition manual and preserve community credits.

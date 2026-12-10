@@ -37,6 +37,10 @@ def _hf_page(repo: str) -> str:
 
 # (label, filename, url, destination folder, note)
 CHECKPOINTS: list[tuple[str, str, str, str, str]] = [
+    ("Ideogram 4.6 dev — BF16", "ideogram_4.6_bf16.safetensors",
+     _hf("ideogram-ai/Ideogram-4.6-dev-Comfy", "diffusion_models/ideogram_4.6_bf16.safetensors"),
+     "models/Stable-diffusion/IDEOGRAM 4.6",
+     "Text generation and single-image instruction editing. Use a Qwen3-VL-8B encoder and full Flux2 VAE."),
     ("Ideogram 4 - int8_convrot  (recommended)", "ideogram4_int8_convrot.safetensors",
      _hf("Comfy-Org/Ideogram-4", "diffusion_models/ideogram4_int8_convrot.safetensors"),
      "models/Stable-diffusion/IDEOGRAM 4",

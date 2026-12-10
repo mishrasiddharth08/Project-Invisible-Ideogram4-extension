@@ -15,12 +15,14 @@ def normalize_ui_sampler(p):
     return None
 
 
-def validate_request(p):
+def validate_request(p, *, version46=False):
     """Reject unsupported intent before loading weights; never silently ignore it."""
     for name in ('prompt', 'negative_prompt', 'seed', 'subseed'):
         if isinstance(getattr(p, name, None), (list, tuple)):
             raise ValueError(f'Ideogram compatibility mode does not support {name} arrays. Submit separate requests.')
     if str(getattr(p, 'negative_prompt', '') or '').strip():
+        if version46:
+            raise ValueError('Clear Negative prompt for Ideogram 4.6. It takes one positive instruction.')
         raise ValueError('Ideogram uses image-only unconditional guidance; negative text conditioning is unsupported. Clear Negative prompt.')
     if getattr(p, 'enable_hr', False):
         raise ValueError('Native Hires fix is unsupported by this Ideogram compatibility route.')
@@ -28,8 +30,11 @@ def validate_request(p):
         raise ValueError('Variation seeds are unsupported by this Ideogram compatibility route.')
     for name in ('width', 'height'):
         value = int(getattr(p, name, 1024))
-        if not 256 <= value <= 2048 or value % 16:
-            raise ValueError(f'Ideogram {name} must be 256–2048 and divisible by 16; received {value}.')
+        limit = 8192 if version46 else 2048
+        if not 256 <= value <= limit or value % 16:
+            raise ValueError(f'Ideogram {name} must be 256–{limit} and divisible by 16; received {value}.')
+    if version46 and (p.width * p.height > 4096**2 or max(p.width, p.height) > 6 * min(p.width, p.height)):
+        raise ValueError('Ideogram 4.6 supports up to 4096² pixels and a 6:1 aspect ratio.')
 
 
 def validate_native_spectrum(runner, p):

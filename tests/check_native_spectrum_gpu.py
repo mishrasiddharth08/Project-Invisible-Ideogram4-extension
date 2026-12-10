@@ -2,13 +2,17 @@
 """Explicit full-weight A/B check, with a 4 GiB process allocation cap.
 
 Run only deliberately. Output artifacts are kept outside the extension.
-This checks integration/output, not matched warm-cache performance.
+Warm both modes before timing identical requests. Run on an idle GPU.
 """
 import json
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+if __name__ == '__main__':
+    output_parent, = sys.argv[1:]
+    del sys.argv[1:]  # Forge reads the command line during imports.
 
 EXT = Path(__file__).resolve().parents[1]
 FORGE = EXT.parent.parent
@@ -57,7 +61,9 @@ def main(parent):
         prompt, _, _ = json_prompt.build_prompt(mode='freeform-wrap',
             user_text='A red ceramic teapot on a wooden kitchen table beside a blue mug and oranges. Warm window light, detailed still-life photograph.',
             target_size=(1024, 1024))
-        for label, options in [('off', None), ('forge-native', dict(DEFAULTS))]:
+        for label, options in [('warm-off', None), ('warm-native', dict(DEFAULTS)),
+                               ('off', None), ('forge-native', dict(DEFAULTS))]:
+            torch.cuda.synchronize()
             torch.cuda.reset_peak_memory_stats()
             started = time.monotonic()
             result = pipe(prompt, width=1024, height=1024, num_steps=12,
@@ -65,6 +71,9 @@ def main(parent):
                 seed=1234, raise_on_caption_issues=False, native_spectrum=options,
                 step_callback=lambda i, n: print(f'{label}: {i+1}/{n}', flush=True))
             torch.cuda.synchronize()
+            seconds = time.monotonic() - started
+            if label.startswith('warm-'):
+                continue
             pixels = np.asarray(result[0])
             result[0].save(output / f'{label}.png')
             if pixels.std() < 5:
@@ -72,7 +81,7 @@ def main(parent):
             stats = pipe._native_spectrum_stats
             if options is not None and not stats['forecast_calls'] > 0:
                 raise AssertionError('Native Spectrum did not forecast any branch calls')
-            row = dict(mode=label, seconds=round(time.monotonic()-started, 2),
+            row = dict(mode=label, seconds=round(seconds, 2),
                 peak_allocated_gib=round(torch.cuda.max_memory_allocated()/1024**3, 3),
                 peak_reserved_gib=round(torch.cuda.max_memory_reserved()/1024**3, 3),
                 native_stats=stats, blocked_output=bool(_looks_blocked(result[0])))
@@ -89,4 +98,4 @@ def main(parent):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1])
+    main(output_parent)

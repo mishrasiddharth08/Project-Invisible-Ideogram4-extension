@@ -44,6 +44,7 @@ except Exception as _e:
     _FORGE_OK = False
 
 import pi_ideogram_lib.settings as pi_settings  # noqa: E402  (single owner of run settings)
+from pi_ideogram_lib.detect import is_ideogram46_checkpoint
 from pi_ideogram_lib import json_prompt  # noqa: E402
 import pi_ideogram_forge.lora as lora  # noqa: E402
 from pi_ideogram_forge.paths import models_dirs  # noqa: E402
@@ -108,7 +109,7 @@ def _file_identity(path):
 
 
 def _get_pipeline(selected_path: Path, want_uncond: bool = True, turbo: bool = False,
-                  additional_modules=None):
+                  additional_modules=None, *, version46=False):
     """Cache key includes the active LoRA set + turbo flag + uncond mode, so
     deltas never leak between generations with different settings.
 
@@ -121,7 +122,10 @@ def _get_pipeline(selected_path: Path, want_uncond: bool = True, turbo: bool = F
     from pi_ideogram_lib.pipeline import Ideogram4Pipeline
 
     search = model_search_dirs(models_dirs())
-    if is_unconditional_file(selected_path):
+    if version46:
+        cond_path, uncond_path = selected_path, None
+        want_uncond = False
+    elif is_unconditional_file(selected_path):
         twin = find_matching_cond(selected_path, search)
         if twin is not None:
             print(f"{TAG} you picked the unconditional file; running the official pair "
@@ -177,7 +181,7 @@ def _get_pipeline(selected_path: Path, want_uncond: bool = True, turbo: bool = F
                          f"VAE: using API request ({vae.name})"]
     lora_key = tuple((str(n), float(s), str(policy),
                       _file_identity(lora.find_lora_file(str(n), models_dirs())))
-                     for n, s, policy in _ACTIVE_LORAS)
+                     for n, s, policy in _ACTIVE_LORAS) if not version46 else ()
     key = (_file_identity(cond_path), _file_identity(uncond_path),
            _file_identity(te), _file_identity(vae), lora_key, bool(turbo))
     if (key in _PIPELINE_CACHE and _PIPELINE_CACHE[key].loaded
@@ -275,7 +279,11 @@ def _get_pipeline(selected_path: Path, want_uncond: bool = True, turbo: bool = F
                                 ".\nSee https://huggingface.co/Comfy-Org/Ideogram-4 for the ungated "
                                 "single files (qwen3vl_8b_fp8_scaled.safetensors + flux2-vae.safetensors).")
 
-    pipe = Ideogram4Pipeline(cond_path=cond_path, uncond_path=uncond_path, te_path=te, vae_path=vae,
+    if version46:
+        from pi_ideogram_lib.pipeline46 import Ideogram46Pipeline as pipeline_type
+    else:
+        pipeline_type = Ideogram4Pipeline
+    pipe = pipeline_type(cond_path=cond_path, uncond_path=uncond_path, te_path=te, vae_path=vae,
                              device="cuda" if _cuda_available() else "cpu", dtype=_compute_dtype())
     pipe._i4_intentional_single = (uncond_path is None)
     pipe.load()
@@ -362,6 +370,9 @@ def generate(p, **kw):
     kw.setdefault("active_loras", _ACTIVE_LORAS)
     kw.setdefault("selected_path", request_ideogram_file(p))
     kw.setdefault("additional_modules", _request_additional_modules(p))
+    if is_ideogram46_checkpoint(kw["selected_path"]):
+        from .generate46 import generate46
+        return generate46(p, kw["selected_path"], kw["additional_modules"], kw["get_pipeline_fn"])
     return _generate_fn(p, **kw)
 
 
@@ -691,6 +702,10 @@ def _take_over_locked(runner, p):
     if True:
         try:
             from pi_ideogram_forge.contract import validate_request, validate_native_spectrum
+            selected = request_ideogram_file(p)
+            if is_ideogram46_checkpoint(selected):
+                from .generate46 import generate46
+                return generate46(p, selected, _request_additional_modules(p), _get_pipeline)
             validate_request(p)
             from pi_ideogram_lib.native_sampling import resolve_request
             native_sampler = resolve_request(p)

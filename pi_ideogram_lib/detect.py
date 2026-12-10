@@ -46,6 +46,19 @@ def is_ideogram4_checkpoint_file(path: str | Path) -> bool:
     return False
 
 
+def is_ideogram46_checkpoint(path) -> bool:
+  """Identify the editing architecture even if the checkpoint was renamed."""
+  if not path or Path(path).suffix.lower() not in (".safetensors", ".sft"):
+    return False
+  try:
+    header = read_safetensors_header(path)
+  except (OSError, ValueError, struct.error):
+    return False
+  return is_ideogram4_header(header) and {
+    "ref_latent_proj.weight", "reference_latent_indicator.weight"
+  }.issubset(header)
+
+
 def is_unconditional_file(path: str | Path) -> bool:
   try:
     meta = read_safetensors_header(path).get("__metadata__") or {}

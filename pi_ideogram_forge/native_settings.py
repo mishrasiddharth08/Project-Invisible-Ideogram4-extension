@@ -136,6 +136,13 @@ def register_native_settings() -> None:
         if name not in shared.opts.data_labels:
             shared.opts.add_option(name, info)
 
+    from .magic46_settings import register_magic46_settings
+    register_magic46_settings(shared, gr)
+    from pi_ideogram_lib.decode46 import register_settings as register_decode46_settings
+    register_decode46_settings(shared, gr)
+    from .speed46 import register_settings as register_speed46_settings
+    register_speed46_settings(shared, gr)
+
     add(PREFIX + "preset", shared.OptionInfo(
         cfg.get("preset", "Auto"), "Recipe", gr.Dropdown,
         {"choices": ["Auto", "V4_QUALITY_48", "V4_DEFAULT_20", "V4_TURBO_12", "TurboTime-4", "Instant-8"]},

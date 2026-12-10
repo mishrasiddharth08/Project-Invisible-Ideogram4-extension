@@ -23,7 +23,7 @@ requires upstream host support. No Forge source or shared dependency was edited.
 | Recipes / adapter choices | Settings → Ideogram 4 compatibility |
 | Model source links / policies | Settings → Ideogram 4 setup & advanced |
 | Programmatic settings | Named `pi_i4_*` keys in API `override_settings` |
-| Euler integration | Standard Euler selection; actual logit-normal recipe recorded |
+| Sampler integration | Selected installed sigma sampler and scheduler through flow-to-VE conversion; special contracts explicitly refused |
 | Spectrum | Installed Forge SpectrumNode.patch through genuine UnetPatcher hooks |
 | Errors | Propagate to Forge; no synthetic error image reported as success |
 | Previews | Native image assignment, labeled initial gradient, real sampling frames, final decoded output |
@@ -42,7 +42,7 @@ inpainting, outpainting and reference-conditioned instruction editing are not
 advertised. Unsupported requests fail explicitly rather than being ignored.
 Dimensions must be 256–2048 and divisible by 16. Sequential image execution is a
 memory policy, not a claim of tensor batching. Existing logs/infotext expose the
-actual Ideogram Euler/schedule route, not an arbitrary selected host scheduler.
+actual selected sampler and scheduler, rather than an unused dropdown value.
 
 ## Verification on this revision
 
@@ -75,12 +75,12 @@ satisfy all blueprint release gates or create a full native Ideogram engine.
 
 Unrelated work trees, duplicate release checkout, old backups, quote utilities,
 generated images, the global attention patch and private Spectrum source were
-moved into `G:\Project-Invisible-Backups\ideogram4-cleanup-20261022`.
+moved into an external recovery archive during the October 22 cleanup.
 They remain recoverable. Ideogram code, settings, optional correction asset,
 licenses, documentation and relevant tests remain in the extension.
 
-On October 23, the old `tests` parent was moved on the same drive to
-`G:\Project-Invisible-Backups\ideogram4-tests-recovery-20261023`, then only verified
+On October 23, the old `tests` parent was moved to an external recovery archive,
+then only verified
 test source was restored. This removed all three protected image-output folders
 from the extension without changing their permissions or deleting their contents.
 Local `.git` metadata, temporary publishing/validation tools, obsolete reports and

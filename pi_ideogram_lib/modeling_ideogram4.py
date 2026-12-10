@@ -110,6 +110,8 @@ class Ideogram4RMSNorm(nn.Module):
 
 
 class Ideogram4Attention(nn.Module):
+  attention_impl = staticmethod(ideogram_attention)
+
   def __init__(self, hidden_size: int, num_heads: int, eps: float = 1e-5) -> None:
     super().__init__()
     assert hidden_size % num_heads == 0
@@ -142,7 +144,7 @@ class Ideogram4Attention(nn.Module):
     # layer: 34 layers x 2 models x 20 steps = 1360 constructions of an
     # (1, 1, L, L) bool tensor - 27 MB each at L=5200 - for a value that never
     # changes during a generation.
-    out = ideogram_attention(q, k, v, attn_mask=attn_mask)
+    out = self.attention_impl(q, k, v, attn_mask=attn_mask)
     out = out.transpose(1, 2).reshape(batch_size, seq_len, self.hidden_size)
     return self.o(out)
 
@@ -265,7 +267,7 @@ class Ideogram4Transformer(nn.Module):
     self.embed_image_indicator = nn.Embedding(2, config.emb_dim)
     self.rotary_emb = Ideogram4MRoPE(head_dim=head_dim, base=config.rope_theta, mrope_section=config.mrope_section)
     self.layers = nn.ModuleList(
-      [Ideogram4TransformerBlock(config.emb_dim, config.intermediate_size, config.num_heads, config.norm_eps, config.adanln_dim) for _ in range(config.num_layers)]
+      [getattr(self, 'block_type', Ideogram4TransformerBlock)(config.emb_dim, config.intermediate_size, config.num_heads, config.norm_eps, config.adanln_dim) for _ in range(config.num_layers)]
     )
     self.final_layer = Ideogram4FinalLayer(config.emb_dim, config.in_channels, config.adanln_dim)
 

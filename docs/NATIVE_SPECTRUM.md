@@ -16,6 +16,9 @@ Order: enable, prediction weighting, polynomial degree, regularization, cache
 window, window growth, warmup steps, stop-caching fraction. A short recipe may
 complete warmup without forecasting. The console and infotext record actual
 real/forecast branch calls. Spectrum approximates predictions, so pixels can vary.
+For native sampler selections, Euler, Euler ancestral and iPNDM can use forecasts.
+Other solvers run their exact evaluations directly and report that no model calls
+were skipped. This avoids paying the forecasting overhead on those solvers.
 
 ## Actual implementation
 
@@ -74,6 +77,10 @@ establish quality for every prompt, seed, resolution or device.
 
 Reproduction: `tests/check_native_spectrum_gpu.py <outside-extension-output-folder>`
 using Forge's Python. This explicit GPU script requires 6 GiB free VRAM and
-30 GiB available RAM, and enforces the per-process cap. Keep normal regression
+30 GiB available RAM, and enforces the per-process cap. The current script
+warms both modes before measuring and excludes PNG saving from timings. Run it
+when the GPU is idle and inspect both saved images. Keep normal regression
 tests separate from installed-host component tests, because Forge parses its own
 command-line arguments when imported into a test process.
+The preserved native sampler checks now run in a disposable subprocess to keep
+host CLI/options and optional sampler registrations out of the regular suite.
