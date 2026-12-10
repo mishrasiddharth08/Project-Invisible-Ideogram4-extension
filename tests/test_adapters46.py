@@ -133,6 +133,36 @@ def test_module_index_built_once_for_validation(tmp_path):
         assert named.call_count == 1
 
 
+def test_kohya_layer_names_apply_to_quantized_targets(tmp_path):
+    pipe, x = fixture()
+    block = nn.Module()
+    block.attention = nn.Module()
+    block.feed_forward = nn.Module()
+    block.attention.o = QuantLinear()
+    block.feed_forward.w1 = QuantLinear()
+    pipe.conditional_transformer.layers = nn.ModuleList([block])
+    state = {}
+    targets = [('attention_o', block.attention.o), ('feed_forward_w1', block.feed_forward.w1)]
+    for name, module in targets:
+        prefix = 'lora_unet_layers_0_' + name
+        state[prefix + '.lora_down.weight'] = torch.ones(2, module.in_features)
+        state[prefix + '.lora_up.weight'] = torch.ones(module.out_features, 2)
+        state[prefix + '.alpha'] = torch.tensor(1.)
+    path = tmp_path / 'character.safetensors'
+    save_file(state, str(path))
+    before = [module(x) for _, module in targets]
+    with applied_adapters(pipe, [{'path': path, 'strength': .5}]):
+        for (_, module), base in zip(targets, before):
+            torch.testing.assert_close(module(x), base + .5 * x.sum(dim=-1, keepdim=True))
+    for (_, module), base in zip(targets, before):
+        assert torch.equal(module(x), base)
+
+
+def test_ambiguous_flattened_target_is_rejected():
+    from pi_ideogram_lora.ideogram4_lora import resolve_module_path
+    assert resolve_module_path('a_b_c', {'a.b_c', 'a_b.c'}) is None
+
+
 @torch.no_grad()
 def test_peft_image_alpha_from_sidecar(tmp_path):
     import json

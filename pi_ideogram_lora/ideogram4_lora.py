@@ -362,6 +362,12 @@ def resolve_module_path(module_path: str, known: set) -> str | None:
   matches = [k for k in known if k == tail or k.endswith("." + tail)]
   if len(matches) == 1:
     return matches[0]
+  # Kohya-style exports flatten dots to underscores, including around layer
+  # numbers. Compare against actual module names to preserve "feed_forward".
+  if not matches and "." not in tail and "_" in tail:
+    flattened = [name for name in known if name.replace(".", "_") == tail]
+    if len(flattened) == 1:
+      return flattened[0]
   return None
 
 
