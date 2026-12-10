@@ -29,6 +29,15 @@ def selected(checkpoint):
         preset = getattr(opts, 'forge_preset', '')
         checkpoint = getattr(opts, f'forge_checkpoint_{preset}', getattr(opts, 'sd_model_checkpoint', None))
     info = _resolve_ci_for_name(checkpoint)
+    if info is None:
+        # A page load also starts Forge's checkpoint refresh. Its scanner clears
+        # both registries, then repopulates them under this lock. A missing entry
+        # during that interval must not switch both sliders back to 2048.
+        from modules import sd_models
+        lock = getattr(sd_models, 'checkpoints_lock', None)
+        if lock is not None:
+            with lock:
+                info = _resolve_ci_for_name(checkpoint)
     return bool(info and is_ideogram46_checkpoint(getattr(info, 'filename', None)))
 
 

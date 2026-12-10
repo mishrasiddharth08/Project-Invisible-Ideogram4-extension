@@ -17,6 +17,41 @@ from pi_ideogram_forge.contract import validate_request
 DEFAULTS = [dict(minimum=64, maximum=2048, step=8)] * 2
 
 
+def test_display_label_resolution_when_forge_rebuilds_aliases(monkeypatch):
+    from pi_ideogram_forge.selection import _resolve_ci_for_name
+    label = 'Ideogram4 — ideogram_4.6_int8_convrot'
+    model = SimpleNamespace(filename='models/ideogram_4.6_int8_convrot.safetensors')
+    registry = {label: model}
+    monkeypatch.setitem(sys.modules, 'modules', SimpleNamespace(
+        sd_models=SimpleNamespace(checkpoint_aliases={}, checkpoints_list=registry)))
+    assert _resolve_ci_for_name(label) is model
+    registry.clear()
+    registry['raw path'] = model
+    assert _resolve_ci_for_name(label) is model
+    registry['another path'] = SimpleNamespace(filename='other/ideogram_4.6_int8_convrot.safetensors')
+    assert _resolve_ci_for_name(label) is None
+    assert _resolve_ci_for_name('Ideogram4 — ideogram_4.6_int8') is None
+
+
+def test_page_load_waits_for_checkpoint_scan_before_restoring_sliders(monkeypatch):
+    from contextlib import contextmanager
+    label = 'Ideogram4 — portrait'
+    registry = {}
+
+    @contextmanager
+    def scan_lock():
+        # Forge releases its scan lock with stock names registered. The display
+        # alias can still be pending when the page-load event resumes.
+        registry['art/portrait.safetensors'] = SimpleNamespace(filename='art/portrait.safetensors')
+        yield
+
+    monkeypatch.setitem(sys.modules, 'modules', SimpleNamespace(sd_models=SimpleNamespace(
+        checkpoints_list=registry, checkpoint_aliases={}, checkpoints_lock=scan_lock())))
+    with patch('pi_ideogram_lib.detect.is_ideogram46_checkpoint', return_value=True) as detect:
+        assert policy.selected(label)
+        detect.assert_called_once_with('art/portrait.safetensors')
+
+
 def test_family_bounds_and_preserve_valid_size_without_coupling():
     saved, out = policy.updates(True, {}, (8192, 2048), DEFAULTS)
     assert out == [dict(minimum=256, maximum=8192, step=16)] * 2

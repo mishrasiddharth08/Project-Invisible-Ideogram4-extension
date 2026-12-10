@@ -118,11 +118,19 @@ def _resolve_ci_for_name(ckpt_name):
         ci = sd_models.checkpoint_aliases.get(ckpt_name)
         if ci is not None:
             return ci
-        low = str(ckpt_name).lower()
-        for cand in getattr(sd_models, "checkpoints_list", {}).values():
-            if low == str(getattr(cand, "name", "")).lower() or \
-               any(str(i).lower() == low for i in (getattr(cand, "ids", None) or [])):
-                return cand
+        low = str(ckpt_name).casefold()
+        tagged, separator, stem = low.partition(" — ")
+        matches = {}
+        for title, cand in getattr(sd_models, "checkpoints_list", {}).copy().items():
+            filename = getattr(cand, "filename", None)
+            names = (title, filename, getattr(cand, "title", None), getattr(cand, "name", None),
+                     getattr(cand, "short_title", None), *(getattr(cand, "ids", ()) or ()))
+            if (any(str(name).casefold() == low for name in names if name) or
+                    (tagged == "ideogram4" and separator and filename and
+                     Path(filename).stem.casefold() == stem)):
+                matches[id(cand)] = cand
+        if len(matches) == 1:
+            return next(iter(matches.values()))
     except Exception:
         pass
     return None

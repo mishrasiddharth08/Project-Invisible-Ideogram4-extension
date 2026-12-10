@@ -1,3 +1,9 @@
+# Ideogram 4.6 image size sliders | 2026-12-10
+
+If Width or Height stops at 2048, update the extension and restart Forge Neo. A checkpoint scan could briefly hide the selected model and reset both bars. The sliders now wait for that scan. Typing 2160 for UHD also keeps that height after you click away.
+
+Tested in the browser with the 4.6 INT8 checkpoint and the saved Ideogram preset. Dragging Width reached 3808 without moving Height. Both tabs reached 8192 in steps of 16, and the typed 3840 × 2160 size stayed set. The Python suite passed 309 tests and 61 subtests. The browser rounding regression test also passed.
+
 # Ideogram 4.6 prompt and LoRA fixes | 2026-12-10
 
 Update the existing extension, restart Forge Neo, and retry your prompt.
