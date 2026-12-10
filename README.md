@@ -4,6 +4,8 @@ One extension for Ideogram 4 generation and Ideogram 4.6 generation/editing, usi
 
 ## Installation
 
+Already installed? Update your existing copy and restart Forge Neo to get the fixes for pasted JSON prompts and character LoRAs. [What changed and how it was tested](CHANGELOG.md)
+
 1. Use [Forge Neo's `neo` branch](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo), then close Forge.
 2. Download this repository with **Code → Download ZIP** and extract it.
 3. Name the folder `project-invisible-ideogram-4` and put it inside `extensions`.

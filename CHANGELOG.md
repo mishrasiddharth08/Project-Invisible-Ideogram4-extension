@@ -1,3 +1,12 @@
+# Ideogram 4.6 prompt and LoRA fixes | 2026-12-10
+
+Update the existing extension, restart Forge Neo, and retry your prompt.
+
+- Pasted JSON prompts can omit the `type` field on recognizable scene elements. A sign with a `text` field is treated as lettering, and an item described by `desc` is treated as an object.
+- Pasted line breaks and tabs inside descriptions now work. If Forge previously cut off an optional color list before its first color, generation can continue with an empty list. Paste the original JSON to restore the colors.
+- Image LoRAs that use underscores in layer names now load when those names match the model. The reported character LoRA generated successfully with the INT8 checkpoint and INT8 text encoder.
+- On an RTX 5090 at 512 × 512 and 12 steps, the same seed produced identical pixels for inferred and explicit element types, and for pasted and escaped line breaks and tabs. Disabling the tested LoRA restored the original pixels. The extension suite passed 292 tests and 61 subtests.
+
 # Ideogram 4.6 dev support | 2026-12-10
 
 - Select either Ideogram 4 or 4.6 in the existing Forge checkpoint selector.
