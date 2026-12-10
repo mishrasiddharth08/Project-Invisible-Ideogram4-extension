@@ -1,5 +1,6 @@
 """Small CPU checks of the real 4.6 sampling and reference path."""
 import ast
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,8 +9,27 @@ import torch
 from PIL import Image
 
 from pi_ideogram_lib import pipeline46 as p46
+from pi_ideogram_lib.caption_verifier46 import normalize_pasted_caption
 from pi_ideogram_lib.latent_norm46 import get_latent_norm
 
+
+def test_pasted_json_controls_keep_original_text_and_layout():
+    value = 'neon #c0ffee "sign" at C:\\photos\nsecond\tline\r\nlast'
+    escaped = json.dumps({"caption": value}, indent=2)
+    pasted = escaped.replace(r'\n', '\n').replace(r'\t', '\t').replace(r'\r', '\r')
+    assert normalize_pasted_caption(pasted) == escaped
+    assert normalize_pasted_caption(escaped) == escaped
+    assert normalize_pasted_caption(value) == value
+
+
+def test_recover_only_completely_clipped_palette(capsys):
+    raw = '{\n"desc": "keep #fff and // as text",\n"color_palette": ["\n}'
+    recovered = normalize_pasted_caption(raw)
+    assert 'empty palette' in capsys.readouterr().out
+    assert json.loads(recovered) == {'desc': 'keep #fff and // as text', 'color_palette': []}
+    for bad in (raw.replace('palette', 'unknown'), raw.replace('["\n', '["#abc\n'),
+                raw.replace('"desc":', '"desc"')):
+        assert normalize_pasted_caption(bad) == bad
 
 class Tokenizer:
     def __init__(self):

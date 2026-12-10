@@ -12,6 +12,44 @@ NON_ASCII_UNICODE_ESCAPE_RE = re.compile(
 )
 
 
+_JSON_STRING = re.compile(r'"(?:[^"\\]|\\[\s\S])*"')
+_CONTROL = re.compile(r'[\x00-\x1f]')
+# Forge's comment filter can truncate a line at the first hex color. Only
+# recover a completely empty, unfinished palette immediately before a brace.
+_CLIPPED_PALETTE = re.compile(r'(?m)^([ \t]*"color_palette"[ \t]*:[ \t]*)\["[ \t]*(?=\r?\n[ \t]*\})')
+
+
+def normalize_pasted_caption(text: str) -> str:
+  """Escape literal controls inside JSON strings while preserving the prompt layout."""
+  if not text.lstrip().startswith("{") or not _CONTROL.search(text):
+    return text
+  try:
+    json.loads(text)
+    return text
+  except json.JSONDecodeError as error:
+    if not error.msg.startswith("Invalid control character"):
+      return text
+
+  candidate = text
+  try:
+    json.loads(text, strict=False)
+  except json.JSONDecodeError:
+    candidate, count = _CLIPPED_PALETTE.subn(r'\g<1>[]', text)
+    if not count:
+      return text
+    try:
+      json.loads(candidate, strict=False)
+    except json.JSONDecodeError:
+      return text
+    print("[Invisible-I4] A pasted color_palette was cut off before its first color. "
+          "Generating with an empty palette there. Paste the original JSON to restore its colors.")
+
+  def escape_string(match):
+    return _CONTROL.sub(lambda char: json.dumps(char[0])[1:-1], match[0])
+
+  return _JSON_STRING.sub(escape_string, candidate)
+
+
 class CaptionVerifier:
   """Verify Ideogram 4.6 dev JSON caption format.
 

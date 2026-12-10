@@ -15,7 +15,7 @@ from .pipeline import Ideogram4Pipeline, _load_vae_from_file
 from .scheduler46 import LogitNormalSchedule, get_schedule_for_resolution, make_step_intervals
 from .snapback46 import diff_snapback
 from .latent_norm46 import get_latent_norm
-from .caption_verifier46 import CaptionVerifier
+from .caption_verifier46 import CaptionVerifier, normalize_pasted_caption
 INPUT_IMAGE_LATENT_INDICATOR = 5
 ReferenceImages = Optional[Sequence[Sequence[Image.Image]]]
 
@@ -564,6 +564,7 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     width, height = check_sizes(
       per_prompt_references, height=height, width=width, config=self.config
     )
+    prompts = [normalize_pasted_caption(prompt) for prompt in prompts]
     self._verify_prompts(prompts, raise_on_issues=raise_on_caption_issues)
 
     schedule = schedule or get_schedule_for_resolution(
