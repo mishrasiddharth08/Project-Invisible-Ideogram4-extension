@@ -19,17 +19,7 @@ _CONTROL = re.compile(r'[\x00-\x1f]')
 _CLIPPED_PALETTE = re.compile(r'(?m)^([ \t]*"color_palette"[ \t]*:[ \t]*)\["[ \t]*(?=\r?\n[ \t]*\})')
 
 
-def normalize_pasted_caption(text: str) -> str:
-  """Escape literal controls inside JSON strings while preserving the prompt layout."""
-  if not text.lstrip().startswith("{") or not _CONTROL.search(text):
-    return text
-  try:
-    json.loads(text)
-    return text
-  except json.JSONDecodeError as error:
-    if not error.msg.startswith("Invalid control character"):
-      return text
-
+def _escape_pasted_controls(text: str) -> str:
   candidate = text
   try:
     json.loads(text, strict=False)
@@ -48,6 +38,45 @@ def normalize_pasted_caption(text: str) -> str:
     return _CONTROL.sub(lambda char: json.dumps(char[0])[1:-1], match[0])
 
   return _JSON_STRING.sub(escape_string, candidate)
+
+
+def normalize_pasted_caption(text: str) -> str:
+  """Prepare pasted captions for validation and the text encoder."""
+  if not text.lstrip().startswith("{"):
+    return text
+  try:
+    caption = json.loads(text)
+  except json.JSONDecodeError as error:
+    if not error.msg.startswith("Invalid control character"):
+      return text
+    repaired = _escape_pasted_controls(text)
+    if repaired == text:
+      return text
+    text = repaired
+    caption = json.loads(text)
+
+  composition = caption.get("compositional_deconstruction")
+  elements = composition.get("elements") if isinstance(composition, dict) else None
+  if not isinstance(elements, list) or "instruction_caption" in caption:
+    return text
+  changed = False
+  for i, element in enumerate(elements):
+    if not isinstance(element, dict) or "type" in element:
+      continue
+    is_text = "text" in element
+    if not any(key in element for key in ("text", "desc", "bbox", "color_palette")):
+      continue
+    if not isinstance(element.get("desc", ""), str) or (is_text and not isinstance(element["text"], str)):
+      continue
+    kind = "text" if is_text else "obj"
+    order = CaptionVerifier.element_key_order_text if is_text else CaptionVerifier.element_key_order_obj
+    typed = {"type": kind, **element}
+    typed.setdefault("desc", "")
+    elements[i] = {key: typed[key] for key in order if key in typed}
+    # Preserve unknown fields so the normal verifier can explain them.
+    elements[i].update((key, value) for key, value in element.items() if key not in order)
+    changed = True
+  return json.dumps(caption, ensure_ascii=False) if changed else text
 
 
 class CaptionVerifier:
@@ -331,9 +360,10 @@ class CaptionVerifier:
     self._check_unknown_keys(elem, self.element_known_keys, f"elements[{i}]", warnings)
 
     if "type" not in elem:
-      warnings.append(f"elements[{i}]: 'type' must exist")
+      warnings.append(f"elements[{i}]: add 'desc' for an object or 'text' for visible lettering, "
+                      "or set 'type' explicitly to 'obj' or 'text'")
       return
-    elif elem.get("type", None) not in self.element_types:
+    elif not isinstance(elem["type"], str) or elem["type"] not in self.element_types:
       warnings.append(f"elements[{i}]: 'type' must be one of {self.element_types}")
       return
 

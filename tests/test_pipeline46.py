@@ -31,6 +31,30 @@ def test_recover_only_completely_clipped_palette(capsys):
                 raw.replace('"desc":', '"desc"')):
         assert normalize_pasted_caption(bad) == bad
 
+def test_pasted_caption_infers_object_and_text_types():
+    raw = {'high_level_description': 'A sign by a tree',
+           'style_description': {'aesthetics': '', 'lighting': '', 'photo': '', 'medium': ''},
+           'compositional_deconstruction': {'background': '', 'elements': [
+               {'desc': 'A tree', 'bbox': [0, 0, 500, 500]},
+               {'text': 'Open\ncafé'}, {'type': 'obj', 'desc': 'A rock'}, {'bbox': [0, 0, 50, 50]}]}}
+    source = json.dumps(raw, ensure_ascii=False).replace(r'\n', '\n')
+    fixed = normalize_pasted_caption(source)
+    assert not p46.CaptionVerifier().verify_raw(fixed)
+    assert json.loads(fixed)['compositional_deconstruction']['elements'] == [
+        {'type': 'obj', 'bbox': [0, 0, 500, 500], 'desc': 'A tree'},
+        {'type': 'text', 'text': 'Open\ncafé', 'desc': ''}, {'type': 'obj', 'desc': 'A rock'},
+        {'type': 'obj', 'bbox': [0, 0, 50, 50], 'desc': ''}]
+    assert normalize_pasted_caption(fixed) == fixed
+
+
+def test_explicit_and_unrecognizable_elements_are_not_reinterpreted():
+    verifier = p46.CaptionVerifier()
+    for element in ({'type': [], 'desc': 'tree'}, {'unrecognized': 'tree'}, {}):
+        source = json.dumps({'compositional_deconstruction': {'background': '', 'elements': [element]}})
+        assert normalize_pasted_caption(source) == source
+        assert any('elements[0]' in msg for msg in verifier.verify_raw(source))
+
+
 class Tokenizer:
     def __init__(self):
         self.messages = []
