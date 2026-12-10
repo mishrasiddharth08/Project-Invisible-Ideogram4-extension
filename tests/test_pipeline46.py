@@ -55,6 +55,65 @@ def test_explicit_and_unrecognizable_elements_are_not_reinterpreted():
         assert any('elements[0]' in msg for msg in verifier.verify_raw(source))
 
 
+@pytest.mark.parametrize('typed', [False, True])
+def test_long_palettes_keep_order_and_separate_style_element_limits(typed):
+    colors = [f'#{i:06X}' for i in range(20)]
+    element = {'desc': 'A colorful mural', 'color_palette': colors[:15]}
+    if typed:
+        element = {'type': 'obj', **element}
+    caption = {'style_description': {'aesthetics': '', 'lighting': '', 'photo': '',
+                                    'medium': '', 'color_palette': colors},
+               'compositional_deconstruction': {'background': '', 'elements': [element]}}
+    normalized = normalize_pasted_caption(json.dumps(caption))
+    fixed = json.loads(normalized)
+    assert fixed['style_description']['color_palette'] == colors[:16]
+    assert fixed['compositional_deconstruction']['elements'][0]['color_palette'] == colors[:5]
+    assert not p46.CaptionVerifier().verify_raw(normalized)
+    assert normalize_pasted_caption(normalized) == normalized
+
+
+@pytest.mark.parametrize('palette', [
+    ['#000000'] * 5 + ['bad'], ['#000000'] * 5 + ['#abcdef'],
+    ['#000000'] * 5 + [None], '#000000', ['#000000'] * 5 + [123],
+])
+@pytest.mark.parametrize('style', [False, True])
+def test_palette_normalization_keeps_invalid_tail_for_rejection(palette, style):
+    caption = {'compositional_deconstruction': {'background': '', 'elements': [
+        {'type': 'obj', 'desc': 'A mural', 'color_palette': palette}]}}
+    if style:
+        caption['compositional_deconstruction']['elements'][0].pop('color_palette')
+        caption['style_description'] = {'aesthetics': '', 'lighting': '', 'photo': '',
+                                      'medium': '', 'color_palette': palette * 4 if isinstance(palette, list) else palette}
+    source = json.dumps(caption)
+    assert normalize_pasted_caption(source) == source
+    assert p46.CaptionVerifier().verify_raw(source)
+
+
+def test_style_palette_up_to_sixteen_and_instruction_captions_unchanged():
+    colors = [f'#{i:06X}' for i in range(16)]
+    for palette in ([], colors[:5], colors):
+        source = json.dumps({'style_description': {'color_palette': palette},
+                             'compositional_deconstruction': {'background': '', 'elements': []}})
+        assert normalize_pasted_caption(source) == source
+    source = json.dumps({'instruction_caption': {'color_palette': colors * 2}})
+    assert normalize_pasted_caption(source) == source
+
+
+def test_long_palettes_sample_exactly_like_explicitly_shortened_caption():
+    caption = {'compositional_deconstruction': {'background': '', 'elements': [
+        {'type': 'text', 'text': 'COLORS', 'desc': 'A sign',
+         'color_palette': [f'#{i:06X}' for i in range(15)]}]}}
+    long_prompt = json.dumps(caption)
+    caption['compositional_deconstruction']['elements'][0]['color_palette'] = caption['compositional_deconstruction']['elements'][0]['color_palette'][:5]
+    short_prompt = json.dumps(caption)
+    obj = pipe()
+    auto = obj(long_prompt, width=256, height=256, num_steps=2, seed=8, snapback=False)
+    explicit = obj(short_prompt, width=256, height=256, num_steps=2, seed=8, snapback=False)
+    torch.testing.assert_close(auto, explicit, rtol=0, atol=0)
+    assert obj.text_encoder.tokenizer.messages[-2:] == [
+        obj.text_encoder.tokenizer.messages[-1]] * 2
+
+
 class Tokenizer:
     def __init__(self):
         self.messages = []

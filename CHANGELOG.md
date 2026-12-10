@@ -2,10 +2,12 @@
 
 Update the existing extension, restart Forge Neo, and retry your prompt.
 
+- Forge now uses the saved checkpoint when it sets up the width and height sliders before the checkpoint dropdown has populated. A saved Ideogram 4.6 preset can open directly at its full size range in txt2img and img2img.
+- Long lists of valid hex colors now work in pasted 4.6 prompts. Put your most important colors first. Each scene element uses up to five colors, and the overall style uses up to sixteen.
 - Pasted JSON prompts can omit the `type` field on recognizable scene elements. A sign with a `text` field is treated as lettering, and an item described by `desc` is treated as an object.
 - Pasted line breaks and tabs inside descriptions now work. If Forge previously cut off an optional color list before its first color, generation can continue with an empty list. Paste the original JSON to restore the colors.
 - Image LoRAs that use underscores in layer names now load when those names match the model. The reported character LoRA generated successfully with the INT8 checkpoint and INT8 text encoder.
-- On an RTX 5090 at 512 × 512 and 12 steps, the same seed produced identical pixels for inferred and explicit element types, and for pasted and escaped line breaks and tabs. Disabling the tested LoRA restored the original pixels. The extension suite passed 292 tests and 61 subtests.
+- On an RTX 5090 at 512 × 512 and 12 steps, the same seed produced identical pixels for inferred and explicit element types, and for pasted and escaped line breaks and tabs. Disabling the tested LoRA restored the original pixels. The 15-color element also produced identical pixels to a manually shortened five-color list at 512 × 512 and four steps. The extension suite passed 307 tests and 61 subtests.
 
 # Ideogram 4.6 dev support | 2026-12-10
 

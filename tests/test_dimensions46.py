@@ -62,6 +62,21 @@ def test_selection_uses_renamed_header_not_filename(tmp_path):
         assert not policy.selected(str(misleading))
 
 
+def test_empty_startup_dropdown_uses_same_checkpoint_as_forge_preset(monkeypatch):
+    opts = SimpleNamespace(forge_preset='custom', forge_checkpoint_custom='saved46',
+                           sd_model_checkpoint='ordinary')
+    monkeypatch.setitem(sys.modules, 'modules', SimpleNamespace(shared=SimpleNamespace(opts=opts)))
+    with patch('pi_ideogram_forge.selection._resolve_ci_for_name',
+               side_effect=lambda name: SimpleNamespace(filename=name)), \
+         patch('pi_ideogram_lib.detect.is_ideogram46_checkpoint', side_effect=lambda name: name == 'saved46'):
+        assert policy.selected(None)
+        assert not policy.selected('ordinary')
+        del opts.forge_checkpoint_custom
+        assert not policy.selected(None)
+        opts.sd_model_checkpoint = 'saved46'
+        assert policy.selected('')
+
+
 def test_h3_compatibility_delegates_other_profiles_and_preserves_i46_entry():
     path = Path(__file__).resolve().parents[2] / 'project-invisible-h3/pi_h3_image/audited_dimensions.py'
     if not path.exists():
@@ -107,6 +122,21 @@ def test_actual_gradio_event_contract_both_native_tabs():
         handlers = {id(item.fn): item.fn for item in demo.fns.values()
                     if getattr(item.fn, '__name__', None) == 'dimensions_update'}
         assert len(handlers) == 2
+        # Forge applies saved maxima after binding handlers and before serving
+        # the page. Verify the browser config as well as callback results.
+        props = {c['id']: c['props'] for c in demo.config['components']}
+        for slider in sliders:
+            props[slider._id]['maximum'] = 1792
+        with patch.object(policy, 'selected', return_value=True):
+            policy.initial_dimensions(demo, None)
+        assert all(props[s._id]['maximum'] == 8192 and props[s._id]['step'] == 16 for s in sliders)
+        for dependency in demo.fns.values():
+            if id(dependency.fn) not in handlers:
+                continue
+            state = dependency.outputs[0].value
+            restored, bounds = policy.updates(False, state, (4096, 1024), DEFAULTS)
+            assert bounds[0]['maximum'] == bounds[0]['value'] == 1792
+            assert restored['active'] is False
         with patch.object(policy, 'selected', side_effect=lambda name: name == 'i46'):
             for callback in handlers.values():
                 active = callback('i46', {}, 8192, 2048)

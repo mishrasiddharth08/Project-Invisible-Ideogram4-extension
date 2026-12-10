@@ -36,6 +36,8 @@ Select **ideogram4**, your checkpoint, and the encoder/VAE under **VAE / Text En
 | 4.0 Default | 20 / 7 |
 | 4.6 dev | 12 / 1 |
 
+With 4.6 selected, **Width** and **Height** each run from 256 to 8192 in steps of 16 on both tabs. Use **3840 × 2160** for widescreen 4K or **4096 × 4096** for the largest square. An 8192-wide image can be at most 2048 pixels high. The widest supported shape is 6:1. [Official size limits](https://github.com/ideogram-oss/ideogram4.6#quick-start)
+
 Example: `A bookshop at dusk, warm window light, with a sign reading "OPEN LATE".`
 
 For **4.6 editing**, upload one picture in **img2img**, set dimensions and write: `Change the coat to dark green; keep everything else the same.` Its denoising slider is not edit strength. Steps work; more do not guarantee better quality. [4.0 img2img differs](docs/IDEOGRAM4_LEGACY.md#using-an-existing-image-img2img).

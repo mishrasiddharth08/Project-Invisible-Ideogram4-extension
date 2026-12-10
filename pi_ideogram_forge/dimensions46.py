@@ -11,6 +11,7 @@ import inspect
 import sys
 
 PROFILE = 'ideogram46'
+_HOST_BOUNDS = 'ideogram46_host_bounds'
 _components = {}
 _bound = set()
 _ui_ready = False
@@ -20,6 +21,13 @@ _installed = False
 def selected(checkpoint):
     from .selection import _resolve_ci_for_name
     from pi_ideogram_lib.detect import is_ideogram46_checkpoint
+    if not checkpoint:
+        # Forge creates its dropdown empty. Its separate page-load callback
+        # fills it from the active UI preset after slider events can run.
+        from modules import shared
+        opts = shared.opts
+        preset = getattr(opts, 'forge_preset', '')
+        checkpoint = getattr(opts, f'forge_checkpoint_{preset}', getattr(opts, 'sd_model_checkpoint', None))
     info = _resolve_ci_for_name(checkpoint)
     return bool(info and is_ideogram46_checkpoint(getattr(info, 'filename', None)))
 
@@ -39,17 +47,18 @@ def _active_updates(values):
 def updates(active, saved, values, defaults):
     """Standalone transitions preserve current values when restoring bounds."""
     saved = dict(saved or {})
+    defaults = saved.get(_HOST_BOUNDS, defaults)
     if active:
-        return {'active': True}, _active_updates(values)
+        return {**saved, 'active': True}, _active_updates(values)
     if not saved.get('active'):
-        return {'active': False}, [{}, {}]
+        return {**saved, 'active': False}, [{}, {}]
     restored = []
     for config, value in zip(defaults, values):
         update = dict(config)
         if not config['minimum'] <= value <= config['maximum']:
             update['value'] = min(config['maximum'], max(config['minimum'], value))
         restored.append(update)
-    return {'active': False}, restored
+    return {**saved, 'active': False}, restored
 
 
 def cooperate_with_h3(module, detector=selected):
@@ -70,6 +79,8 @@ def cooperate_with_h3(module, detector=selected):
 
     @functools.wraps(original_update)
     def audited_update(active_h3, external, saved, values, defaults, h3_update):
+        host = {_HOST_BOUNDS: saved[_HOST_BOUNDS]} if saved and _HOST_BOUNDS in saved else {}
+        defaults = host.get(_HOST_BOUNDS, defaults)
         if external != PROFILE or active_h3:
             state, out = original_update(active_h3, external, saved, values, defaults, h3_update)
             if (saved or {}).get('external') == PROFILE and external and not active_h3:
@@ -82,12 +93,12 @@ def cooperate_with_h3(module, detector=selected):
                     step = item.get('step', default['step'])
                     if low <= value <= high and (value - low) % step == 0:
                         item.pop('value', None)
-            return state, out
+            return {**state, **host}, out
         state, _ = original_update(False, None, saved, values, defaults, h3_update)
         state['external'] = PROFILE
         # Do not use H3's restoration values when entering I46: a current
         # valid 4K/portrait size must not silently revert to an older size.
-        return state, _active_updates(values)
+        return {**state, **host}, _active_updates(values)
 
     module.external_profile, module.update = external_profile, audited_update
     module._ideogram46_policy = True
@@ -158,6 +169,38 @@ def reset():
     _ui_ready = False
 
 
+def initial_dimensions(demo, app):
+    """Set the first browser render after Forge has applied ui-config.json."""
+    import gradio as gr
+    active = selected(None)
+    rendered = {entry['id']: entry['props'] for entry in demo.config['components']}
+    for fn in demo.fns.values():
+        if getattr(fn.fn, '__name__', '') != 'dimensions_update' or len(fn.outputs) != 3:
+            continue
+        owner = fn.fn.__module__
+        if owner != __name__ and (owner != 'pi_h3_image.ui' or
+                not getattr(sys.modules.get('pi_h3_image.audited_dimensions'), '_ideogram46_policy', False)):
+            continue
+        state, width, height = fn.outputs
+        tab = (getattr(width, 'elem_id', '') or '').removesuffix('_width')
+        if tab not in ('txt2img', 'img2img') or height.elem_id != f'{tab}_height':
+            continue
+        if not isinstance(state, gr.State) or _HOST_BOUNDS in (state.value or {}):
+            continue  # load and checkpoint-change share this session state
+        props = [rendered[item._id] for item in (width, height)]
+        defaults = [{key: item[key] for key in ('minimum', 'maximum', 'step')} for item in props]
+        initial = dict(state.value or {})
+        initial[_HOST_BOUNDS] = defaults
+        if active:
+            if owner == __name__:
+                initial['active'] = True
+            else:
+                initial['external'] = PROFILE
+            for item, update in zip(props, _active_updates([item['value'] for item in props])):
+                item.update(update)
+        state.value = initial
+
+
 def install():
     global _installed
     if _installed:
@@ -166,4 +209,5 @@ def install():
     script_callbacks.on_before_ui(reset)
     script_callbacks.on_after_component(capture)
     script_callbacks.on_ui_tabs(ready)
+    script_callbacks.on_app_started(initial_dimensions)
     _installed = True

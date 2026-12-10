@@ -57,10 +57,31 @@ def normalize_pasted_caption(text: str) -> str:
 
   composition = caption.get("compositional_deconstruction")
   elements = composition.get("elements") if isinstance(composition, dict) else None
-  if not isinstance(elements, list) or "instruction_caption" in caption:
+  if "instruction_caption" in caption:
     return text
   changed = False
-  for i, element in enumerate(elements):
+
+  def trim_palette(value, limit, path):
+    if not isinstance(value, dict):
+      return False
+    palette = value.get("color_palette")
+    if not isinstance(palette, list) or len(palette) <= limit:
+      return False
+    warnings = []
+    # Validate every color before discarding any, including the tail.
+    CaptionVerifier()._verify_color_palette(palette, path, len(palette), warnings)
+    if warnings:
+      return False
+    value["color_palette"] = palette[:limit]
+    print(f"[Invisible-I4] {path}: keeping the first {limit} of {len(palette)} colors.")
+    return True
+
+  changed |= trim_palette(caption.get("style_description"),
+                          CaptionVerifier.style_description_palette_max,
+                          "style_description.color_palette")
+  for i, element in enumerate(elements if isinstance(elements, list) else []):
+    changed |= trim_palette(element, CaptionVerifier.element_palette_max,
+                            f"elements[{i}].color_palette")
     if not isinstance(element, dict) or "type" in element:
       continue
     is_text = "text" in element
