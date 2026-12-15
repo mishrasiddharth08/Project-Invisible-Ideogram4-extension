@@ -1,3 +1,10 @@
+# Ideogram 4.6 editing | 2026-12-16
+
+- Apply the official 12-step Euler preset to both Forge tabs. Save the actual scheduler, guidance and schedule parameters with the image.
+- Accept ordered references from img2img and ImageStitch Integrated. Add first-image sizing, Snapback, caption validation and advanced schedule controls.
+- Use the editing workflow's Magic Prompt seed and token limit. Read the sampling schedule from the GPU once per run.
+- Verify clothing, background, two-reference and native UHD edits. See [measurements](BENCHMARKS.md).
+
 # Ideogram 4.6 image size sliders | 2026-12-10
 
 If Width or Height stops at 2048, update the extension and restart Forge Neo. A checkpoint scan could briefly hide the selected model and reset both bars. The sliders now wait for that scan. Typing 2160 for UHD also keeps that height after you click away.

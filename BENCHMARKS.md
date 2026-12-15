@@ -1,5 +1,20 @@
 # Faster Ideogram 4.6 runs
 
+## Editing with the official preset, 16 December 2026
+
+Forge Neo on an RTX 5090, INT8 ConvRot checkpoint and Qwen encoder, FLUX.2 VAE, seed 4612, 12 Euler steps, Ideogram4Scheduler, CFG 1. These are individual local API requests, including image encoding. GPU memory is sampled across the device. Model loading and cached data affect timings.
+
+| Edit | Output | Time | Peak GPU | Forge RAM |
+| --- | --- | ---: | ---: | ---: |
+| Green sweater, first run | 512 × 512 | 18.3 s | 11.62 GiB | 20.06 GiB |
+| Garden background | 512 × 512 | 8.7 s | 11.84 GiB | 20.17 GiB |
+| Two references via init_images | 512 × 512 | 21.8 s | 12.68 GiB | 20.16 GiB |
+| Same two via ImageStitch, warm | 512 × 512 | 7.1 s | 11.81 GiB | 20.16 GiB |
+| Magic Prompt on, Snapback off | 512 × 512 | 44.6 s | 13.54 GiB | 21.51 GiB |
+| Bookshop background, native mode, match first reference | 3840 × 2160 | 210.7 s | 18.95 GiB | 21.10 GiB |
+
+The two input paths produced identical pixels. Their different loading states prevent a speed comparison. The UHD edit spent 194.5 seconds denoising, used tiled decoding and restored the source dimensions after processing on the model's 32-pixel reference grid. Magic Prompt was off except where indicated. The faster upscaled results below measure a different workflow.
+
 These measurements use the same RTX 5090, INT8 ConvRot checkpoint and Qwen encoder as the original tests below. With Forge SageAttention selected, its 256-wide head fallback can use an installed FlashAttention 2 kernel. Other Forge attention choices keep their selected behavior. GPU memory is device-wide. Each number is one complete request; timings have about 0.5 s sampling uncertainty.
 
 | Output | Original 12 steps | Faster 12 steps | Speedup | GPU peak | 4-step TurboTime preview |
@@ -21,7 +36,7 @@ The FlashAttention path keeps the full resolution, model weights, scheduler and 
 | Use fewer diffusion steps | The TurboTime model card documents an experimental transfer of the original 4.0 adapter and a four-step setup. On an H200 at 768 × 1024, the author measured a 0.81 s median over 546 two-step edit previews after load and warmup. At 1920 × 1088 an RTX PRO 6000 Blackwell 96 GB took a median 2.551 s for text generation and 3.712 s for editing over three warm runs. [Model card](https://huggingface.co/akhaliq/Ideogram-4.6-dev-TurboTime/blob/2182c7522c08a89876219ff2bc7d6107300a00a4/README.md) · [Demo discussion](https://www.reddit.com/r/StableDiffusion/comments/1yh4dku/ideogram_46_dev_turbotime_lora_2step_editing/) | Lower step counts can change details, text and edit fidelity. Compare against our four-step measurements at the same size. |
 | Use compatible attention kernels and reduced precision | aoleg reports 2.5–2.9 sampling steps/s with INT8 ConvRot and 1.4–1.8 with BF16 on the same 5090 at 1024 square. [Forge measurements](https://github.com/aoleg/forge-neo-ideogram) | Our 12-step before/after tests isolate the FlashAttention change on the same machine and files. |
 | Forecast some model evaluations | At about 4 MP and 12 steps, one RTX 3090 tester measured 35 s with forecasting off and 29 s with it on. [Tester’s report](https://www.reddit.com/r/StableDiffusion/comments/1yguy2b/introducing_ideogram_46_dev_with_open_weights/) | The feature predicts intermediate results. Our 4.6 benchmark uses all 12 evaluations. [4.6 forecasting implementation](https://github.com/Mozer/ComfyUI-Spectrum-Ideogram46) |
-| Compare like-for-like editing tasks | One RTX 5090 user reports about 20 s for a 3 MP edit with two references. A 4070 Ti SUPER 16 GB user reports 53 s for a particular INT8 café edit in native ComfyUI. [5090 discussion](https://www.reddit.com/r/StableDiffusion/comments/1ygv5tj/ideogram_46_first_impressions_its_good/) · [4070 Ti SUPER test](https://www.reddit.com/r/StableDiffusion/comments/1ygxdha/ideogram_46_cool_feature_on_the_edits_that_leave/) | These tasks have different reference counts and hardware. Our extension currently handles one reference. Neither figure establishes native 4096-square speed. |
+| Compare like-for-like editing tasks | One RTX 5090 user reports about 20 s for a 3 MP edit with two references. A 4070 Ti SUPER 16 GB user reports 53 s for a particular INT8 café edit in native ComfyUI. [5090 discussion](https://www.reddit.com/r/StableDiffusion/comments/1ygv5tj/ideogram_46_first_impressions_its_good/) · [4070 Ti SUPER test](https://www.reddit.com/r/StableDiffusion/comments/1ygxdha/ideogram_46_cool_feature_on_the_edits_that_leave/) | These tasks have different reference counts and hardware. Neither figure establishes native 4096-square speed. |
 
 ## Fast output and native generation
 

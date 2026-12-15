@@ -27,7 +27,12 @@ def selected(checkpoint):
         from modules import shared
         opts = shared.opts
         preset = getattr(opts, 'forge_preset', '')
-        checkpoint = getattr(opts, f'forge_checkpoint_{preset}', getattr(opts, 'sd_model_checkpoint', None))
+        models = getattr(opts, 'forge_preset_models', None)
+        if isinstance(models, dict):
+            checkpoint = models.get(preset, {}).get('checkpoint')
+        else:
+            checkpoint = getattr(opts, f'forge_checkpoint_{preset}', None)
+        checkpoint = checkpoint or getattr(opts, 'sd_model_checkpoint', None)
     info = _resolve_ci_for_name(checkpoint)
     if info is None:
         # A page load also starts Forge's checkpoint refresh. Its scanner clears

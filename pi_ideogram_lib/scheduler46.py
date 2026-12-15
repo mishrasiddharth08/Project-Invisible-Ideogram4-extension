@@ -55,10 +55,14 @@ class CfgFreeSamplerParameters:
   ``mu``, ``std`` and ``alpha`` are passed to ``get_schedule_for_resolution``
   (as ``known_mean``, ``std`` and ``alpha`` respectively).
 
-  See ``ideogram4.sampler_configs.PRESETS_4_6`` for the named preset registry.
+  The publisher's preset is shared by Forge and the inference pipeline.
   """
 
   num_steps: int
   mu: float
   std: float
   alpha: float
+
+
+V4_6_TURBO_12 = CfgFreeSamplerParameters(num_steps=12, mu=1.25, std=2.25, alpha=0.25)
+SCHEDULER_LABEL = "Ideogram4Scheduler"

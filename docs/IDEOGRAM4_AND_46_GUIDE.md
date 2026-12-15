@@ -7,11 +7,11 @@ Start with the [README](../README.md) for installation. The [historical guide](I
 | Checkpoint | Generation | Existing picture |
 |---|---|---|
 | Ideogram 4 | Conditional model with its chosen guidance arrangement | Experimental latent img2img; denoising strength applies |
-| Ideogram 4.6 dev | One CFG-free transformer | Single-reference instruction editing |
+| Ideogram 4.6 dev | One CFG-free transformer | One or more ordered references |
 
 The 4.6 checkpoint header identifies its reference projection. A filename alone does not convert a model. Compatible encoder and VAE files can serve both families. Changing their explicit selections requests a different pipeline.
 
-Generation uses the extension's pipeline behind Forge's ordinary UI and output machinery. This is a version-bound compatibility bridge, not a fully native Forge model backend. Native Hires. fix, negative text conditioning, masks, multiple references, variation seeds and prompt arrays are unsupported. Image and Qwen conditioning adapters have separate scoped paths; Magic Prompt remains a separate caption-generation feature. See the [format/adapter matrix](QUANTIZATION.md).
+Generation uses the extension's pipeline behind Forge's ordinary UI and output machinery. This is a version-bound compatibility bridge, not a fully native Forge model backend. Native Hires. fix, negative text conditioning, masks, variation seeds and prompt arrays are unsupported. Image and Qwen conditioning adapters have separate scoped paths; Magic Prompt remains a separate caption-generation feature. See the [format/adapter matrix](QUANTIZATION.md).
 
 ## Files and formats
 
@@ -25,9 +25,28 @@ For 4.0's full guidance recipe, use a matching conditional/unconditional pair. A
 
 The 4.6 default recipe is 12 Euler steps, CFG 1, with resolution-aware logit-normal parameters `mu=1.25`, `std=2.25`, `alpha=0.25`. Forge's Steps value is honored. Each step performs one model evaluation; changing a sampler selector does not create arbitrary-sampler support.
 
-Text generation includes an assistant prefix; editing uses the reference-aware text template. References are encoded in 4×4 latent patches, generated images in 2×2 patches. Each family uses its own latent normalization constants. Reference sides are snapped to a 32-pixel grid when required; Forge's requested width/height define output dimensions.
+Text generation includes an assistant prefix; editing uses the reference-aware text template. References are encoded in 4×4 latent patches, generated images in 2×2 patches. Each family uses its own latent normalization constants. Reference sides are snapped to a 32-pixel grid when required; Forge uses Width and Height unless first-reference sizing is enabled.
 
 The 4.6 img2img upload supplies reference tokens rather than 4.0 noise/image blending. Its denoising slider is not an instruction-edit strength control. When reference and output sizes match, upstream Snapback restores areas judged unchanged after decoding; this changes final pixels.
+
+### Official preset and Forge controls
+
+The [inference guide](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/inference.md) defines `V4_6_TURBO_12`. Selecting 4.6 sets both tabs to 12 steps, Euler, Ideogram4Scheduler and CFG 1. The pipeline uses one prediction per step, equivalent to BasicGuider. A custom step count or changed edit schedule is recorded as Custom. The [ComfyUI workflow](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_ideogram_4_6_image_edit.json) uses its own resizing and preview nodes. Forge follows the Python pipeline for reference sizing and uses the Forge gallery. Pixel identity across applications is unverified.
+
+Use the img2img upload first, then optional ImageStitch Integrated gallery entries in order. For the API, pass ordered base64 images in `init_images`. Reference images share a budget of 20,480 tokens. The text budget is 2,048 tokens. Explicit output sizes use the normal 16-pixel grid. Matching the first reference reproduces the Python pipeline's omitted-size behavior in Native mode, including restoring the original dimensions after processing on a 32-pixel grid.
+
+The following keys under `override_settings` correspond to **Settings → Ideogram 4.6 editing**.
+
+| Key | Default | Effect |
+| --- | --- | --- |
+| `pi_i46_edit_match_size` | false | Use the first image's size instead of the sliders |
+| `pi_i46_edit_snapback` | true | Restore regions identified as unchanged from the first reference at matching sizes |
+| `pi_i46_edit_warn_caption` | false | Allow schema warnings for JSON captions in text generation and edits |
+| `pi_i46_edit_mu` | 1.25 | Base logit-normal mean |
+| `pi_i46_edit_std` | 2.25 | Positive standard deviation |
+| `pi_i46_edit_alpha` | 0.25 | Resolution adjustment |
+
+The optional Magic Prompt edit stage uses the official configuration with seed 42, temperature 0.7, top-k 20, top-p 0.8 and a maximum of 8,192 new tokens. The Forge seed controls image noise separately. Leave Magic Prompt off to skip caption generation. Use compatible single-file weights from the format matrix. The upstream CLI's Diffusers repository loader and its precision options are separate from Forge's loader.
 
 ## Image and text conditioning adapters
 
@@ -80,7 +99,7 @@ Offloading reduces VRAM use by parking models in system RAM; transfers cost time
 
 ### Fast output
 
-For a quick large file, select **Fast output (1024 px + Lanczos)** under the 4.6 render mode setting. The native sliders always specify the final file size. The model normally draws at about 1024 pixels on the long side, with a larger working canvas for very wide aspect ratios to preserve the 256-pixel minimum. References shrink proportionally. Forge records the working size and Lanczos enlargement in the image information. Small requests keep their original dimensions.
+For a quick large file, select **Fast output (1024 px + Lanczos)** under the 4.6 render mode setting. Unless matching the first reference, the native sliders specify the final file size. The model normally draws at about 1024 pixels on the long side, with a larger working canvas for very wide aspect ratios to preserve the 256-pixel minimum. References shrink proportionally. Forge records the working size and Lanczos enlargement in the image information. Small requests keep their original dimensions.
 
 ### Attention at large sizes
 

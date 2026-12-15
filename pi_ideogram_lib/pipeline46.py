@@ -12,7 +12,7 @@ from PIL import Image
 from .constants import (IMAGE_POSITION_OFFSET, LLM_TOKEN_INDICATOR,
     OUTPUT_IMAGE_INDICATOR, SEQUENCE_PADDING_INDICATOR)
 from .pipeline import Ideogram4Pipeline, _load_vae_from_file
-from .scheduler46 import LogitNormalSchedule, get_schedule_for_resolution, make_step_intervals
+from .scheduler46 import V4_6_TURBO_12, LogitNormalSchedule, get_schedule_for_resolution, make_step_intervals
 from .snapback46 import diff_snapback
 from .latent_norm46 import get_latent_norm
 from .caption_verifier46 import CaptionVerifier, normalize_pasted_caption
@@ -500,8 +500,6 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
         raise TypeError(
           f"reference_images[{i}] must be a list of PIL images (possibly empty)"
         )
-    if any(len(images) > 1 for images in reference_images):
-      raise ValueError("This Forge integration currently supports one reference image per prompt")
     return [list(images) for images in reference_images]
 
   @torch.no_grad()
@@ -512,10 +510,10 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     reference_images: ReferenceImages = None,
     height: int | None = None,
     width: int | None = None,
-    num_steps: int = 12,
-    mu: float = 1.25,
-    std: float = 2.25,
-    alpha: float = 0.25,
+    num_steps: int = V4_6_TURBO_12.num_steps,
+    mu: float = V4_6_TURBO_12.mu,
+    std: float = V4_6_TURBO_12.std,
+    alpha: float = V4_6_TURBO_12.alpha,
     seed: Optional[int] = None,
     schedule: Optional[LogitNormalSchedule] = None,
     raise_on_caption_issues: bool = True,
@@ -570,7 +568,8 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     schedule = schedule or get_schedule_for_resolution(
       (height, width), known_mean=mu, std=std, alpha=alpha
     )
-    step_intervals = make_step_intervals(num_steps).to(self.device)
+    # Evaluate shared endpoints once, avoiding two GPU synchronizations per step.
+    times = schedule(make_step_intervals(num_steps).to(self.device)).tolist()
 
     self.memory.reclaim_if_contended(width=width, height=height)
     if any(per_prompt_references):
@@ -624,8 +623,7 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     for i in range(num_steps - 1, -1, -1):
       if cancel_callback and cancel_callback():
         raise InterruptedError('Ideogram 4.6 generation cancelled')
-      t_val = float(schedule(step_intervals[i + 1].unsqueeze(0)).item())
-      s_val = float(schedule(step_intervals[i].unsqueeze(0)).item())
+      t_val, s_val = times[i + 1], times[i]
       t = torch.full((batch_size,), t_val, dtype=torch.float32, device=self.device)
 
       packed_z = torch.cat([cond_z_padding, z], dim=1)

@@ -40,7 +40,31 @@ With 4.6 selected, **Width** and **Height** each run from 256 to 8192 in steps o
 
 Example: `A bookshop at dusk, warm window light, with a sign reading "OPEN LATE".`
 
-For **4.6 editing**, upload one picture in **img2img**, set dimensions and write: `Change the coat to dark green; keep everything else the same.` Its denoising slider is not edit strength. Steps work; more do not guarantee better quality. [4.0 img2img differs](docs/IDEOGRAM4_LEGACY.md#using-an-existing-image-img2img).
+### Edit clothing or backgrounds with Ideogram 4.6 dev
+
+1. Select the **4.6** checkpoint, open **img2img** and upload the photo you want to change. Leave the negative prompt empty.
+2. Describe one change. Try “Make the sweater dark green. Keep the face and background the same.” Or try “Replace the background with a garden. Keep the person unchanged.”
+3. Choose Width and Height or enable **Settings → Ideogram 4.6 editing → Match the first reference image size**. Apply settings and press **Generate**.
+
+For extra references, enable **ImageStitch Integrated** and add the pictures in order. The original photo stays first. **Snapback** helps preserve unchanged areas when the output matches the original size.
+
+#### Official editing settings
+
+Selecting 4.6 applies **`V4_6_TURBO_12`**. If you changed settings, use these values.
+
+| Setting | Recommended |
+| --- | --- |
+| Steps | **12** |
+| Sampler | **Euler** |
+| Scheduler | **Ideogram4Scheduler** |
+| CFG | **1.0** (BasicGuider) |
+| Mu | 1.25 |
+| Std | 2.25 |
+| Alpha | 0.25 |
+
+Find Mu, Std and Alpha under **Settings → Ideogram 4.6 editing**. The denoising slider has no effect on 4.6 instruction edits. [How 4.0 differs](docs/IDEOGRAM4_LEGACY.md#using-an-existing-image-img2img)
+
+[Ideogram inference guide](https://github.com/ideogram-oss/ideogram4.6/blob/main/docs/inference.md) · [ComfyUI editing workflow](https://github.com/Comfy-Org/workflow_templates/blob/main/templates/image_ideogram_4_6_image_edit.json) · [SamplerScheduler for Forge Neo](https://github.com/mishrasiddharth08/Project-Invisible-SamplerScheduler-extension)
 
 ### Faster 4K output
 
@@ -50,17 +74,17 @@ For the shortest wait, leave **Magic Prompt** off. In **Settings**, search for *
 
 Compatible **image and Qwen conditioning LoRA/ordinary LoKr** use tags such as `<lora:local-name:0.7>`. Separate image/text adapters can be combined. Unsupported targets/decompositions fail clearly. [Adapter details](docs/IDEOGRAM4_AND_46_GUIDE.md#image-and-text-conditioning-adapters).
 
-**Magic Prompt** is a separate local caption enhancer, off by default. Put `qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors` in `models/Lora`, with matching official **`system_prompts.json`** and **`generation_config.json`** beside it. Use a complete encoder with vision and an unquantized generation head. Enable **Settings → Ideogram 4.6 Magic Prompt**, or use its native tag at weight **1**. No API key or automatic downloads. [Setup/restrictions](docs/IDEOGRAM4_AND_46_GUIDE.md#magic-prompt-assets-and-behavior).
+**Magic Prompt** is a separate local caption enhancer, off by default. Put `qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors` in `models/Lora`, with the [official configuration files](https://huggingface.co/ideogram-ai/Ideogram-4.6-dev/tree/main/magic_prompt_lora) **`system_prompts.json`** and **`generation_config.json`** beside it. Use a complete encoder with vision and an unquantized generation head. Enable **Settings → Ideogram 4.6 Magic Prompt**, or use its native tag at weight **1**. No API key or automatic downloads. [Setup/restrictions](docs/IDEOGRAM4_AND_46_GUIDE.md#magic-prompt-assets-and-behavior).
 
 ## Memory and limits
 
 Start small before 4K. **Settings → Ideogram 4.6 high resolution → VAE decode mode → Auto** selects memory-aware tiled decoding; tiles can change pixels. Offloading saves VRAM using RAM/transfers. Previews are estimates.
 
-No masks/inpainting, multiple references, native Hires. fix, negative conditioning or variation seeds. Support does not guarantee every conversion/GPU. See the [technical guide](docs/IDEOGRAM4_AND_46_GUIDE.md), [compatibility matrix](docs/QUANTIZATION.md) and [update safety](UPDATE_SAFETY.md). Keep a working backup.
+No masks/inpainting, native Hires. fix, negative conditioning or variation seeds. Support does not guarantee every conversion/GPU. See the [technical guide](docs/IDEOGRAM4_AND_46_GUIDE.md), [compatibility matrix](docs/QUANTIZATION.md) and [update safety](UPDATE_SAFETY.md). Keep a working backup.
 
 ## What worked on our RTX 5090
 
-Ideogram 4.6 generated a native 3840 × 2160 image in **70 seconds** and a native 4096 × 4096 image in **3 min 40 s**. Both used 12 steps, the installed FlashAttention 2 kernel, an INT8 checkpoint and an INT8 text encoder. BF16 generation, single-image editing, image and text-encoder LoRA/LoKr, and local Magic Prompt with BF16 or INT8 also passed. INT4 worked as a text encoder with Magic Prompt off. Other GPU models and several compressed formats still need testing. [Measurements and community comparisons](BENCHMARKS.md) · [Format-by-format results](docs/QUANTIZATION.md)
+Ideogram 4.6 generated a native 3840 × 2160 image in **70 seconds** and a native 4096 × 4096 image in **3 min 40 s**. Both used 12 steps, the installed FlashAttention 2 kernel, an INT8 checkpoint and an INT8 text encoder. A 12-step native 3840 × 2160 edit took **3 min 31 s**. Clothing, background and two-reference edits passed at 512 × 512. BF16 generation, image and text-encoder LoRA/LoKr, and local Magic Prompt with BF16 or INT8 also passed. INT4 worked as a text encoder with Magic Prompt off. Other GPU models and several compressed formats still need testing. [Measurements and community comparisons](BENCHMARKS.md) · [Format-by-format results](docs/QUANTIZATION.md)
 
 ## Credits and licenses
 

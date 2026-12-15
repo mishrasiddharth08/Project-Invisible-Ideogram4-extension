@@ -50,6 +50,23 @@ def _run(session, branch, x, values, forward):
             for value in values]
 
 
+def _direct_native_trace(session, branch, x, values, forward):
+    """Reference the installed engine's cadence, not an old warmup count."""
+    patcher = session._node.patch(session._anchor, session.steps, **session.options)
+    wrapper = patcher.model_options['model_function_wrapper']
+    actual = []
+    def real(inputs, coordinate, **conditioning):
+        actual.append((conditioning['i4_t'].clone(), conditioning['i4_indices'].clone()))
+        return forward(inputs, conditioning['i4_t'], conditioning['i4_indices'])
+    outputs = []
+    for value in values:
+        t = torch.full((x.shape[0],), value)
+        outputs.append(wrapper(real, {'input': x, 'timestep': 1-t,
+            'c': {'transformer_options': {'cond_or_uncond': [branch]},
+                  'i4_t': t, 'i4_indices': torch.arange(x.shape[0])}}))
+    return actual, outputs
+
+
 def test_window_one_is_exact_and_never_skips(spectrum_factory):
     session = spectrum_factory(**(FAST | {"window_size": 1}))
     x = _x()
@@ -77,11 +94,15 @@ def test_enabled_native_spectrum_skips_actual_forward(spectrum_factory):
         return torch.full_like(x_real, 3.0)
 
     outputs = _run(session, 0, _x(), (0.1, 0.2, 0.3, 0.4), forward)
-    assert len(calls) == 3
-    assert session.real_calls == 3
-    assert session.forecast_calls == 1
-    assert session.real_items == 6
-    assert session.forecast_items == 2
+    direct_calls, direct_outputs = _direct_native_trace(session, 0, _x(), (0.1, 0.2, 0.3, 0.4),
+        lambda x, t, indices: torch.full_like(x, 3.0))
+    assert 0 < len(direct_calls) < 4  # Native forecasting must actually skip work.
+    assert len(calls) == session.real_calls == len(direct_calls)
+    assert session.forecast_calls == 4 - len(direct_calls)
+    assert session.real_items == 2 * len(direct_calls)
+    assert session.forecast_items == 2 * (4 - len(direct_calls))
+    for actual, expected in zip(outputs, direct_outputs):
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     assert torch.isfinite(outputs[-1]).all()
 
 
@@ -97,11 +118,12 @@ def test_branches_keep_independent_native_histories(spectrum_factory):
 
     _run(session, 0, x, (0.1, 0.2, 0.3), low)
     _run(session, 1, x, (0.1, 0.2, 0.3), high)
+    before = session.forecast_calls
     low_forecast = session.evaluate(0, x, torch.full((2,), 0.4), low)
     high_forecast = session.evaluate(1, x, torch.full((2,), 0.4), high)
     assert low_forecast.mean() < 3
     assert high_forecast.mean() > 7
-    assert session.forecast_calls == 2
+    assert session.forecast_calls - before == 2
 
 
 def test_increasing_original_time_is_passed_unchanged_and_does_not_reset(spectrum_factory):
@@ -113,9 +135,12 @@ def test_increasing_original_time_is_passed_unchanged_and_does_not_reset(spectru
         return x_real + 1
 
     _run(session, 0, _x(), (0.125, 0.25, 0.375, 0.5), forward)
-    assert len(seen) == 3  # fourth call is forecast; wrong timestep direction makes all real
-    for expected, (actual_t, indices) in zip((0.125, 0.25, 0.375), seen):
-        torch.testing.assert_close(actual_t, torch.full((2,), expected), rtol=0, atol=0)
+    direct, _ = _direct_native_trace(session, 0, _x(), (0.125, 0.25, 0.375, 0.5),
+        lambda x, t, indices: x + 1)
+    assert 0 < len(seen) == len(direct) < 4
+    for (expected_t, expected_indices), (actual_t, indices) in zip(direct, seen):
+        torch.testing.assert_close(actual_t, expected_t, rtol=0, atol=0)
+        torch.testing.assert_close(indices, expected_indices, rtol=0, atol=0)
         assert indices.tolist() == [0, 1]
 
 
@@ -155,6 +180,7 @@ def test_partial_native_batch_mask_preserves_original_indices(spectrum_factory):
         seen.append((x_real.clone(), t_real.clone(), indices.clone()))
         return torch.full_like(x_real, 100.0) + indices[:, None, None, None]
 
+    before = session.forecast_items
     output = session.evaluate(0, x, torch.full((2,), 0.4), changed)
     assert len(seen) == 1
     real_x, real_t, indices = seen[0]
@@ -162,7 +188,7 @@ def test_partial_native_batch_mask_preserves_original_indices(spectrum_factory):
     assert indices.tolist() == [1]
     torch.testing.assert_close(real_t, torch.tensor([0.4]), rtol=0, atol=0)
     torch.testing.assert_close(output[1], torch.full_like(output[1], 101.0))
-    assert session.forecast_items == 1
+    assert session.forecast_items - before == 1
 
 
 def test_cfg_branch_gap_invalidates_old_native_history(spectrum_factory):

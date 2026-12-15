@@ -142,6 +142,8 @@ def register_native_settings() -> None:
     register_decode46_settings(shared, gr)
     from .speed46 import register_settings as register_speed46_settings
     register_speed46_settings(shared, gr)
+    from .editing46 import register_settings as register_editing46_settings
+    register_editing46_settings(shared, gr)
 
     add(PREFIX + "preset", shared.OptionInfo(
         cfg.get("preset", "Auto"), "Recipe", gr.Dropdown,

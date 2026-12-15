@@ -208,8 +208,9 @@ def test_reference_edits_use_noise_not_image_blending():
                  seed=4, num_steps=2, snapback=False)
     assert result.shape == (1, 256, 128)
     assert len(obj.conditional_transformer.times) == 2
-    with pytest.raises(ValueError, match='one reference'):
-        obj('change coat', reference_images=[[image, image]], width=256, height=256)
+    result = obj('use the coat from image 2', reference_images=[[image, image]],
+                 width=256, height=256, num_steps=2, snapback=False)
+    assert result.shape == (1, 256, 128)
 
 
 def test_prompt_feature_cache_skips_encoder_and_keeps_seed_outputs_exact(monkeypatch):
@@ -262,7 +263,7 @@ def test_upstream_sampling_and_reference_parity():
     official = namespace['Ideogram4_6Pipeline']
     obj = pipe()
     reference = Image.new('RGB', (256, 256))
-    for refs in ([[]], [[reference]]):
+    for refs in ([[]], [[reference]], [[reference, reference]]):
         expected_inputs = official._build_inputs(obj, ['a cat'], refs, 256, 256)
         actual_inputs = obj._build_inputs(['a cat'], refs, 256, 256)
         for key in expected_inputs:
