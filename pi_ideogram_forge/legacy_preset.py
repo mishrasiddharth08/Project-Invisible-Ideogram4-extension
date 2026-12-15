@@ -39,8 +39,7 @@ def _wrap_choices(arch):
 def _register_options(presets, opts):
     # Copy the plain-image SD template using Forge's real component classes.
     # Do NOT add an enum member: later sibling register() calls must stay safe.
-    template = {}
-    presets.register(template)
+    template = _preset_template(presets)
     ours = {}
     for key, info in template.items():
         if key.startswith("sd_"):
@@ -88,6 +87,49 @@ def _report(*args, **kwargs):
         print(f"{TAG} UI Preset verification unavailable: {error}")
 
 
+
+def _preset_template(presets):
+    """Keep the extension's option defaults on both Forge preset APIs."""
+    if not hasattr(presets, "register_arch"):
+        template = {}
+        presets.register(template)
+        return template
+
+    from modules import shared
+    values = {"forge_checkpoint_sd": "", "forge_additional_modules_sd": [],
+              "forge_unet_storage_dtype_sd": "Automatic"}
+    for mode in ("t2i", "t2i_hr", "i2i"):
+        for field, value in dict(sampler="Euler", scheduler="Simple", step=20,
+                                 cfg=7.0, width=1024, height=1024, batch_size=1).items():
+            values[f"sd_{mode}_{field}"] = value
+    return {key: shared.OptionInfo(value, key, section=(None, ""))
+            for key, value in values.items()}
+
+
+def _register_native(presets, opts, name):
+    """Register a Neo 2.34 preset without changing the built-in architecture enum."""
+    from modules import script_callbacks
+
+    def register_at_ui():
+        if name in presets.PresetArch.choices():
+            return
+
+        def sampling(mode):
+            return {field: opts.data[f"{name}_{mode}_{field}"]
+                    for field in ("sampler", "scheduler", "step", "cfg", "width", "height", "batch_size")}
+
+        presets.register_arch(name, dict(name=name, arch=name, t2i=sampling("t2i"),
+                                         hr=sampling("t2i_hr"), i2i=sampling("i2i")))
+        models = opts.data.setdefault("forge_preset_models", {}).setdefault(name, {})
+        for field, prefix in (("checkpoint", "forge_checkpoint"), ("modules", "forge_additional_modules"),
+                              ("dtype", "forge_unet_storage_dtype")):
+            value = opts.data.get(f"{prefix}_{name}")
+            if value:
+                models.setdefault(field, value)
+
+    script_callbacks.on_ui_settings(register_at_ui, name="preset-" + name)
+
+
 def install() -> bool:
     """Register at script import, before Forge builds its UI. Safe to repeat."""
     try:
@@ -97,7 +139,8 @@ def install() -> bool:
         arch.choices()  # Probe compatibility before touching anything.
         _register_options(presets, shared.opts)
         _enforce_sampler_defaults(shared.opts)
-        _wrap_choices(arch)
+        if not hasattr(presets, "register_arch"):
+            _wrap_choices(arch)
         key = "forge_checkpoint_ideogram4"
         current = getattr(shared.opts, "sd_model_checkpoint", None)
         if not shared.opts.data.get(key) and current and "ideogram" in str(current).lower():
@@ -117,6 +160,8 @@ def install() -> bool:
             except (ImportError, AttributeError):
                 pass
         print(f"{TAG} UI Preset 'ideogram4' registered (no Forge core-file edits)")
+        if hasattr(presets, "register_arch"):
+            _register_native(presets, shared.opts, PRESET_NAME)
         return True
     except Exception as error:
         print(f"{TAG} WARNING: Ideogram4 UI Preset registration failed: {error}")

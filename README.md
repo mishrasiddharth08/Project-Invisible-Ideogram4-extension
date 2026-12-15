@@ -65,3 +65,5 @@ Ideogram 4.6 generated a native 3840 × 2160 image in **70 seconds** and a nativ
 ## Credits and licenses
 
 [Apache 2.0 code](LICENSE), [component notices](NOTICE); separate model licenses apply. Thanks to [Ideogram](https://github.com/ideogram-oss/ideogram4.6), Forge Neo, ComfyUI, Qwen, FLUX.2 and Diffusers. Organization was inspired by [aoleg/forge-neo-ideogram](https://github.com/aoleg/forge-neo-ideogram); wording describes our implementation. Community thanks: [r/sdforall](https://www.reddit.com/r/sdforall/), [r/SECourses](https://www.reddit.com/r/SECourses/), [r/malcolmrey](https://www.reddit.com/r/malcolmrey/).
+
+**Forge Neo 2.34**  Update this extension and restart Forge to restore its UI presets. Earlier Forge versions still use the original preset setup.
