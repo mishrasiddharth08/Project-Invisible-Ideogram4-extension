@@ -213,7 +213,7 @@ def _validated_state(path, model, *, target_pattern=_TARGET, identity_validator=
 
 
 @contextmanager
-def applied_adapters(pipe, specs):
+def applied_adapters(pipe, specs, *, reuse_text=False):
     """Validate the complete set first; remove every hook even on interruption."""
     if not specs:
         yield
@@ -256,7 +256,11 @@ def applied_adapters(pipe, specs):
                 if adapter.install() != expected:
                     raise ValueError('Could not install every requested image adapter target')
                 stack.enter_context(adapter.active())
-            pipe._prompt_feature_cache = None
+            # These hooks belong exclusively to the image transformer. Qwen's
+            # own adapters still invalidate its cache on both entry and exit.
+            if not reuse_text:
+                pipe._prompt_feature_cache = None
             yield
     finally:
-        pipe._prompt_feature_cache = None
+        if not reuse_text:
+            pipe._prompt_feature_cache = None

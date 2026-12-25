@@ -84,9 +84,6 @@ def _resolve_sampling(p) -> tuple[int, tuple[float, ...], float, float, str]:
     return steps, schedule, 0.0, 1.75, "custom"
 
 
-from pi_ideogram_lib.settings import PRESET_AUTO_LABEL
-
-
 def _resolve_preset(opts: dict, p) -> tuple[int, tuple[float, ...], float, float, str]:
     """Accordion preset wins; stock slider mapping is the fallback.
 
@@ -654,7 +651,8 @@ def generate(
     debanner_str = float(opts.get("debanner_strength", 0.6))
 
     # Acceleration belongs to Forge. Never use a private Spectrum implementation.
-    native_spectrum = opts.get("native_spectrum")
+    from pi_ideogram_lib.acceleration import spectrum_for
+    native_spectrum = spectrum_for(p, 'ideogram4', opts.get("native_spectrum"))
     if opts.get("spectrum_enabled", False):
         print(f"{TAG} Legacy Spectrum setting disabled; only Forge built-in Spectrum is permitted.")
 
@@ -959,7 +957,8 @@ def _run_sampling(
 
     if _FORGE_OK:
         # call_queue.py already called shared.state.begin(); never call it again.
-        shared.state.job_count = total
+        from .preview import batch_position
+        batch_offset, shared.state.job_count = batch_position(shared.state, is_img2img, total)
         shared.state.sampling_steps = actual_steps
         shared.state.textinfo = None
 
@@ -1038,12 +1037,13 @@ def _run_sampling(
                 image_actual_steps = [actual_steps]
                 image_previews_on = False
                 if _FORGE_OK:
-                    shared.state.job_no = n * batch_size + b
+                    shared.state.job_no = batch_offset + output_index
                     from .preview import preview_cadence
-                    image_previews_on = preview_cadence(shared.opts) not in (None, -1)
+                    image_previews_on = preview_cadence(shared.opts, actual_steps) not in (None, -1)
                     if image_previews_on:
                         from .preview import publish_start
-                        publish_start(shared.state, width, height)
+                        source = init_images[output_index % len(init_images)] if is_img2img else None
+                        publish_start(shared.state, width, height, source)
                     shared.state.sampling_step = 0
                     shared.state.textinfo = None
 
@@ -1122,7 +1122,7 @@ def _run_sampling(
                 def _preview(z_latent):
                     if not _FORGE_OK:
                         return
-                    every = preview_cadence(shared.opts)
+                    every = preview_cadence(shared.opts, image_actual_steps[0])
                     if every in (None, -1):
                         return
                     _preview_tick[0] += 1
@@ -1161,7 +1161,18 @@ def _run_sampling(
                             strength=denoising_strength,
                             fixed_img2img_steps=bool(getattr(p, '_pi_refining', False)),
                         )
-                    imgs = pipe(
+                    from pi_ideogram_lib.acceleration import invoke, metadata
+                    def resolve_adapter(label):
+                        from .lora import find_lora_file
+                        from .paths import models_dirs
+                        return find_lora_file(label, models_dirs())
+
+                    profile = dict(loras=loras, dynamic=turbo_merge_ok,
+                                   cancel=lambda: _FORGE_OK and (shared.state.interrupted or shared.state.skipped),
+                                   resolve_adapter=resolve_adapter)
+                    if gray_steps is not None:
+                        profile['first_step'] = (gray_steps, bypass_lora_path, bypass_lora_strength)
+                    imgs = invoke(p, pipe, 'ideogram4', profile,
                         caption_str, height=height, width=width, num_steps=num_steps,
                         guidance_schedule=guidance_schedule, mu=mu, std=std, seed=seed,
                         raise_on_caption_issues=False, step_callback=cb,
@@ -1214,6 +1225,7 @@ def _run_sampling(
                        f"Resize mode: {resize_mode}" if is_img2img else "")
                     + (f"\nLoRAs: {', '.join(n for n, _s, _p in loras)}" if loras else "")
                 )
+                info += metadata(p)
                 if native_sampler is not None:
                     adjustment = native_sampler.get('options', {}).get('schedule_adjustment')
                     if adjustment:

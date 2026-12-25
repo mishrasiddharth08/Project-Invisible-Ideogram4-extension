@@ -14,6 +14,19 @@ Already installed? Update your existing copy and restart Forge Neo to get the fi
 
 Keep one installed copy. Shared dependencies are not automatically upgraded. Download models manually.
 
+## Optional acceleration
+
+[Project Invisible Accelerator](https://github.com/mishrasiddharth08/Project-Invisible-Ideogram4-extension/tree/accelerator) adds one menu to **txt2img** and **img2img**. Install it in a separate folder beside this extension, restart Forge Neo and choose **Auto**.
+
+| Model | What Auto does |
+|---|---|
+| Ideogram 4 | Uses PRICE with Euler and Automatic. The first render calibrates and takes longer. Try another seed with the same prompt and settings to use that calibration. |
+| Ideogram 4.6 | Uses Forge Neo's built-in Spectrum immediately for generation and reference edits. |
+
+Acceleration can change details. **Exact** disables both methods. **Off** leaves Forge's manual controls in charge. This extension still works on its own. [Setup and testing notes](https://github.com/mishrasiddharth08/Project-Invisible-Ideogram4-extension/blob/accelerator/CHANGELOG.md)
+
+**Topics** · Forge Neo · Ideogram 4 · Ideogram 4.6 · text to image · image editing · LoRA · PRICE · Spectrum
+
 ## Model files
 
 | Component | Example filename | Forge folder |

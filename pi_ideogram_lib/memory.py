@@ -42,36 +42,44 @@ class Ideogram4MemoryManager:
 
     @property
     def stream_weights(self) -> bool:
-        """Keep full checkpoints in RAM on sub-24-GiB cards.
+        """Choose CPU-backed loading once per model lifetime.
 
         Budget is based on the actual device, not a 5090-specific kernel.
         A private override allows testing constrained budgets on a larger GPU.
         """
         budget = getattr(self, '_test_vram_budget_gb', None)
-        if self._pipe.device.type != 'cuda':
+        if torch.device(self._pipe.device).type != 'cuda':
             return False
-        if budget is not None:
-            return 0 < budget < 23.5
         decision = getattr(self, '_stream_decision', None)
         if decision is None:
-            budget = self.vram_gb()
-            try:
-                free, _ = torch.cuda.mem_get_info(self._pipe.device)
-                budget = min(budget, free / 1024**3)
-            except Exception:
-                pass
-            decision = budget < 23.5 or getattr(self._pipe, 'dtype', None) == torch.float32
+            if budget is not None:
+                decision = 0 < budget < HIGH_VRAM_THRESHOLD_GB
+            elif hasattr(getattr(self._pipe, 'config', None), 'reference_patch_size'):
+                from .residency46 import available_memory, should_stream
+                try:
+                    free, total = available_memory(self._pipe.device)
+                    decision = should_stream(self._pipe, free, total)
+                except (RuntimeError, OSError, ValueError, AttributeError, TypeError):
+                    decision = True  # Unknown free memory must not load a trunk on CUDA.
+            else:
+                budget = self.vram_gb()
+                try:
+                    free, _ = torch.cuda.mem_get_info(self._pipe.device)
+                    budget = min(budget, free / 1024**3)
+                except Exception:
+                    pass
+                decision = budget < 23.5 or getattr(self._pipe, 'dtype', None) == torch.float32
             # Freeze before loading. Our own allocations must not change the
             # policy halfway through model loading or installation of hooks.
             self._stream_decision = decision
         return decision
 
     def install_streaming(self) -> None:
-        if not self.stream_weights or self._streamers:
+        if not self.stream_weights:
             return
-        from .streaming import BlockStreamer, transformer_modules, text_encoder_modules
+        from .streaming import BlockStreamer, text_encoder_modules, transformer_modules
         for model in (self._pipe.conditional_transformer, self._pipe.unconditional_transformer):
-            if model is not None:
+            if model is not None and id(model) not in self._streamed_models:
                 # Match resident initialization numerics: CPU and CUDA pow
                 # can round the rotary frequencies differently. Only this
                 # tiny buffer visits CUDA here, never the entire transformer.
@@ -88,7 +96,7 @@ class Ideogram4MemoryManager:
                 self._streamed_models.add(id(model))
                 self._streamers_by_model[id(model)] = streamer
         te = self._pipe.text_encoder
-        if te is not None and te.model is not None:
+        if te is not None and te.model is not None and id(te.model) not in self._streamed_models:
             streamer = BlockStreamer(text_encoder_modules(te.model), self._pipe.device)
             streamer.install()
             self._streamers.append(streamer)
@@ -102,6 +110,9 @@ class Ideogram4MemoryManager:
         self._streamers.clear()
         self._streamed_models.clear()
         self._streamers_by_model.clear()
+        # unload() calls this before dropping models. Reassess contention on
+        # the next load, never between CPU loading and hook installation.
+        self.__dict__.pop('_stream_decision', None)
 
     def forget_model(self, model) -> None:
         """Release hooks AND block references when a cached model is dropped."""
@@ -284,6 +295,8 @@ class Ideogram4MemoryManager:
             if p0.device != self._pipe.device:
                 print(f"{TAG} re-uploading text encoder")
                 te.model.to(self._pipe.device)
+        except torch.cuda.OutOfMemoryError:
+            raise
         except StopIteration:
             pass
         except Exception as e:

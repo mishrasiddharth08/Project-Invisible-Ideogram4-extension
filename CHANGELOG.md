@@ -1,3 +1,10 @@
+# Optional automatic acceleration | 2026-12-25
+
+- Update this extension, then install [Project Invisible Accelerator](https://github.com/mishrasiddharth08/Project-Invisible-Ideogram4-extension/tree/accelerator) separately. Restart Forge Neo. Choose Auto for PRICE on Ideogram 4 or native Spectrum on 4.6. Choose Exact to disable both.
+- The first Ideogram 4 render calibrates PRICE. Changing the prompt, references or settings may trigger calibration again. For single renders, Exact can be quicker.
+- Improve batch progress and reference editing in img2img. Keep standalone generation available when the accelerator is absent.
+- 107 automated checks passed across both extensions. Both tabs showed Auto in Forge. Earlier RTX 5090 measurements tested the methods separately. The final Auto release has no new full-resolution GPU comparison. Other models remain unverified.
+
 # Ideogram 4.6 editing | 2026-12-16
 
 - Apply the official 12-step Euler preset to both Forge tabs. Save the actual scheduler, guidance and schedule parameters with the image.

@@ -4,6 +4,7 @@ Packing, normalization, reference editing and Euler sampling follow
 ideogram-oss/ideogram4.6. Host loading/offloading stays in the existing bridge.
 """
 from __future__ import annotations
+import logging
 import warnings
 from dataclasses import dataclass
 from typing import Optional, Sequence
@@ -15,6 +16,7 @@ from .pipeline import Ideogram4Pipeline, _load_vae_from_file
 from .scheduler46 import V4_6_TURBO_12, LogitNormalSchedule, get_schedule_for_resolution, make_step_intervals
 from .snapback46 import diff_snapback
 from .latent_norm46 import get_latent_norm
+from .residency46 import can_retain, can_share_encoder
 from .caption_verifier46 import CaptionVerifier, normalize_pasted_caption
 INPUT_IMAGE_LATENT_INDICATOR = 5
 ReferenceImages = Optional[Sequence[Sequence[Image.Image]]]
@@ -160,7 +162,7 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     self._prompt_feature_cache = None
     super().unload()
 
-  def _prompt_features(self, inputs, prompts, height, width, phase_callback=None):
+  def _prompt_features(self, inputs, prompts, height, width, phase_callback=None, *, retain=False):
     """One CPU entry, keyed by the exact Qwen inputs including full forward shape."""
     identity = (tuple(prompts), height, width, id(self.text_encoder), self.dtype)
     packed = tuple(inputs[name].detach().cpu() for name in
@@ -172,15 +174,29 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     if hit:
       if phase_callback: phase_callback('Reusing encoded prompt')
       return cached[2].to(self.device)
-    self.memory.offload_cond()
-    self.memory.ensure_text_encoder_on_device()
-    if phase_callback: phase_callback('Encoding prompt')
-    features = self._encode_text(*[inputs[name] for name in
-                                  ('token_ids', 'text_position_ids', 'indicator')])
+    # A new source shape can require a fresh Qwen pass. Avoid transferring
+    # the much larger image model twice when there is space for both.
+    shared_room = retain and can_share_encoder(self, inputs['token_ids'].numel())
+    if phase_callback:
+      phase_callback('Encoding prompt')
+    while True:
+      if not shared_room:
+        self.memory.offload_cond()
+        self.memory.offload_vae()
+      try:
+        self.memory.ensure_text_encoder_on_device()
+        features = self._encode_text(inputs['token_ids'], inputs['text_position_ids'], inputs['indicator'])
+        break
+      except torch.cuda.OutOfMemoryError:
+        if not shared_room:
+          raise
+        shared_room = False
+        logging.getLogger(__name__).warning("Retrying prompt encoding with image weights on CPU.")
+      finally:
+        self.memory.offload_text_encoder()
     # Clone even on CPU: a caller/model cannot alter the saved entry by aliasing.
     self._prompt_feature_cache = (identity, tuple(t.clone() for t in packed),
                                   features.detach().to('cpu', copy=True))
-    self.memory.offload_text_encoder()
     return features
 
   def load(self, progress_cb=None):
@@ -263,7 +279,8 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
   def _encode_reference_image(self, image: Image.Image):
     """Encode one reference image into latents."""
     self.memory.ensure_vae_on_gpu()
-    image = image.convert("RGB")
+    if image.mode != "RGB":
+      image = image.convert("RGB")
     target_size = self._snap_reference_size(image.size)
     if target_size != image.size:
       warnings.warn(
@@ -277,12 +294,11 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     pixels = torch.frombuffer(bytearray(image.tobytes()), dtype=torch.uint8)
     pixels = pixels.view(image.size[1], image.size[0], 3)
     x = pixels.permute(2, 0, 1)[None].to(device=self.device, dtype=torch.float32)
-    x = x / 127.5 - 1.0
+    x.div_(127.5).sub_(1.0)
 
     ae_channels = self._ae_channels
-    moments = self.autoencoder.encoder(x.to(self.dtype))
     # The encoder emits mean and logvar concatenated on the channel axis. Only use the mean.
-    z = moments[:, :ae_channels].to(torch.float32)
+    z = self._reference_mean(x, ae_channels)
 
     # The latent statistics are per (patch_size, patch_size, ae_channels) slot, so undo
     # the packing to tile them over the latent grid.
@@ -290,8 +306,9 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     shift = self.latent_shift.view(patch_size, patch_size, ae_channels).permute(2, 0, 1)
     scale = self.latent_scale.view(patch_size, patch_size, ae_channels).permute(2, 0, 1)
     _, _, latent_h, latent_w = z.shape
-    tiles = (1, latent_h // patch_size, latent_w // patch_size)
-    z = (z - shift.repeat(tiles)) / scale.repeat(tiles)
+    # Broadcast the small per-patch statistics instead of tiling two full tensors.
+    tiled = z.reshape(1, ae_channels, latent_h // patch_size, patch_size, latent_w // patch_size, patch_size)
+    z = ((tiled - shift[:, None, :, None, :]) / scale[:, None, :, None, :]).reshape_as(z)
 
     reference_patch_size = self.config.reference_patch_size
     grid_h = latent_h // reference_patch_size
@@ -303,6 +320,26 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     # latents (and the inverse of ``_decode``).
     z = z.permute(0, 2, 4, 3, 5, 1).reshape(grid_h * grid_w, self._reference_latent_dim)
     return z, (grid_h, grid_w)
+
+  def _reference_mean(self, x, channels):
+    def encode(pixels):
+      return self.autoencoder.encoder(pixels.to(self.dtype))[:, :channels].float()
+
+    try:
+      return encode(x)
+    except torch.cuda.OutOfMemoryError:
+      if torch.device(self.device).type != "cuda" or max(x.shape[-2:]) <= 512:
+        raise
+    # The exception's traceback has released the full-size activations.
+    from backend.patcher.vae import tiled_scale
+    self.memory.offload_cond()
+    with torch.cuda.device(self.device):
+      torch.cuda.empty_cache()
+    logging.getLogger(__name__).warning("Reference encoding ran out of VRAM. Retrying with Forge tiles.")
+    self._tiled_reference = True
+    return tiled_scale(x, encode, tile_x=512, tile_y=512, overlap=64,
+                       upscale_amount=1 / self.config.ae_scale_factor, out_channels=channels,
+                       output_device='cpu').to(self.device)
 
   def _encode_reference_images(self, images: Sequence[Image.Image]):
     """Encode one sample's reference images into concatenated latent tokens + grids."""
@@ -348,6 +385,8 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     reference_images: list[list[Image.Image]],
     height: int,
     width: int,
+    *,
+    compact_references: bool = False,
   ) -> dict[str, torch.Tensor]:
     """Build the packed sequence (text + reference latent + image tokens) for one batch."""
 
@@ -399,12 +438,12 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     indicator = torch.full(
       (batch_size, total_seq_len), SEQUENCE_PADDING_INDICATOR, dtype=torch.long
     )
-    ref_latents = torch.zeros(  # type: ignore[call-overload]
-      batch_size,
-      total_seq_len,
-      self._reference_latent_dim,
-      dtype=torch.float32,
-      device=self.device,
+    # Reference tokens end at cond_len for every prompt. No output token ever
+    # needs a 512-channel reference. Preserve full packing for standalone callers.
+    ref_length = max(num_ref_tokens) if compact_references else total_seq_len
+    ref_offset = cond_len - ref_length if compact_references else 0
+    ref_latents = torch.zeros(
+      batch_size, ref_length, self._reference_latent_dim, dtype=torch.float32, device=self.device
     )
 
     for b, ((toks, num_text), (ref_z, ref_grids)) in enumerate(
@@ -435,7 +474,7 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
           ref_grids, start_position=num_text
         )
         indicator[b, ref_start:cond_len] = INPUT_IMAGE_LATENT_INDICATOR
-        ref_latents[b, ref_start:cond_len] = ref_z
+        ref_latents[b, ref_start - ref_offset:cond_len - ref_offset] = ref_z
 
       # Segment id 1 for the whole (text + references + image) sample; padding stays -1.
       segment_ids[b, text_start:] = 1
@@ -525,6 +564,11 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     on_actual_steps=None,
     cancel_callback=None,
     vae_decode_mode=None,
+    auto_memory=False,
+    _variation_inputs=None,
+    preview_interval=None,
+    native_spectrum=None,
+    accelerator=None,
 
   ) -> list[Image.Image]:
     """Generate images for the given prompts.
@@ -543,6 +587,7 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     that reference. Other outputs, including text-to-image, are returned as
     generated.
     """
+    self._native_spectrum_stats = None
     if isinstance(prompts, str):
       prompts = [prompts]
 
@@ -570,22 +615,48 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
     )
     # Evaluate shared endpoints once, avoiding two GPU synchronizations per step.
     times = schedule(make_step_intervals(num_steps).to(self.device)).tolist()
+    if accelerator is not None:
+      accelerator.bind(times[::-1], [1.] * num_steps)
 
+    pixels = width * height * len(prompts)
+    peak_pixels = max([pixels] + [im.width * im.height for refs in per_prompt_references for im in refs])
+    retain = auto_memory and can_retain(self, peak_pixels)
+    self._variation_hit = _variation_inputs is not None and 'inputs' in _variation_inputs
+    if not retain:
+      self.memory.offload_vae()
+      if any(per_prompt_references) and not self._variation_hit:
+        self.memory.offload_cond()
     self.memory.reclaim_if_contended(width=width, height=height)
-    if any(per_prompt_references):
-      self.memory.offload_cond()
-    if phase_callback: phase_callback('Encoding references')
-    inputs = self._build_inputs(
-      prompts, per_prompt_references, height=height, width=width
-    )
+    # The caller owns the dict for just one fixed set of variation inputs.
+    # No source images or reference latents are retained across requests.
+    if self._variation_hit:
+      inputs = _variation_inputs['inputs']
+    else:
+      if phase_callback: phase_callback('Encoding references')
+      self._tiled_reference = False
+      inputs = self._build_inputs(
+        prompts, per_prompt_references, height=height, width=width, compact_references=True
+      )
+      if _variation_inputs is not None:
+        _variation_inputs['inputs'] = inputs
     batch_size = len(prompts)
     num_image_tokens = inputs["num_image_tokens"]
     grid_h, grid_w = inputs["grid_h"], inputs["grid_w"]
     cond_len = inputs["cond_len"]
     latent_dim = self.conditional_transformer.config.in_channels
 
-    self.memory.offload_vae()
-    llm_features = self._prompt_features(inputs, prompts, height, width, phase_callback)
+    if not retain or self._tiled_reference:
+      self.memory.offload_vae()
+    if self._variation_hit and not retain:
+      _variation_inputs.pop('features', None)
+    if self._variation_hit and 'features' in _variation_inputs:
+      llm_features = _variation_inputs['features']
+      self._prompt_feature_cache_hit = True
+    else:
+      llm_features = self._prompt_features(inputs, prompts, height, width, phase_callback,
+                                           retain=retain and not self._tiled_reference)
+      if _variation_inputs is not None and retain:
+        _variation_inputs['features'] = llm_features
 
     self.memory.ensure_cond_on_gpu()
     self._preview_grid = (grid_h, grid_w)
@@ -603,9 +674,9 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
       generator=generator,
     )
 
-    cond_z_padding = torch.zeros(  # type: ignore[call-overload]
+    packed_z = torch.zeros(  # type: ignore[call-overload]
       batch_size,
-      cond_len,
+      cond_len + num_image_tokens,
       latent_dim,
       dtype=torch.float32,
       device=self.device,
@@ -620,36 +691,77 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
       events = (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))
       events[0].record(stream)
     text_cache = {}
-    for i in range(num_steps - 1, -1, -1):
-      if cancel_callback and cancel_callback():
-        raise InterruptedError('Ideogram 4.6 generation cancelled')
-      t_val, s_val = times[i + 1], times[i]
-      t = torch.full((batch_size,), t_val, dtype=torch.float32, device=self.device)
+    conditioning = dict(llm_features=llm_features, position_ids=inputs["position_ids"],
+                        indicator=inputs["indicator"],
+                        segment_ids=inputs["segment_ids"] if batch_size > 1 else None)
+    references = inputs["ref_latents"]
+    ref_start = cond_len - references.shape[1]
+    if references.shape[1]:
+      conditioning['ref_latents'] = references
 
-      packed_z = torch.cat([cond_z_padding, z], dim=1)
+    def forward(image_z, model_t, indices=None):
+      full = indices is None or len(indices) == batch_size
+      current = conditioning if full else {
+        key: value.index_select(0, indices) if value is not None else None
+        for key, value in conditioning.items()
+      }
+      packed = packed_z[:image_z.shape[0]]
+      packed[:, cond_len:].copy_(image_z)
       out = self.conditional_transformer(
-        llm_features=llm_features,
-        text_cache=text_cache,
-        x=packed_z,
-        ref_latents=inputs["ref_latents"] if any(per_prompt_references) else None,
-        t=t,
-        position_ids=inputs["position_ids"],
-        segment_ids=inputs["segment_ids"],
-        indicator=inputs["indicator"],
-      )
-      v = out[:, cond_len:]
-      delta = s_val - t_val
-      z = z + v * delta
-      completed = num_steps - i
-      if preview_callback:
-        preview_callback(z + (1.0 - s_val) * v)
-      if step_callback: step_callback(completed, num_steps)
+        x=packed, t=model_t, text_cache=text_cache if full else None,
+        reference_start=ref_start, **current)
+      return out[:, cond_len:]
+
+    native = None
+    if native_spectrum is not None:
+      from .native_spectrum import ForgeSpectrum
+      from .spectrum46 import spectrum_velocity
+      native = ForgeSpectrum(num_steps, self.device, native_spectrum, model=self.conditional_transformer)
+    try:
+      for i in range(num_steps - 1, -1, -1):
+        if cancel_callback and cancel_callback():
+          raise InterruptedError('Ideogram 4.6 generation cancelled')
+        t_val, s_val = times[i + 1], times[i]
+        completed = num_steps - i
+        if accelerator is not None:
+          accelerator.begin(completed - 1, z, t_val, 1.)
+        if native is None:
+          t = torch.full((batch_size,), t_val, dtype=torch.float32, device=self.device)
+          v = forward(z, t)
+        else:
+          v = spectrum_velocity(native, z, t_val, completed - 1, forward)
+        if accelerator is not None:
+          accelerator.end(v)
+        z = z + v * (s_val - t_val)
+        if step_callback: step_callback(completed, num_steps)
+        if preview_callback and (preview_interval is None or (
+            preview_interval > 0 and completed < num_steps and completed % preview_interval == 0)):
+          preview_callback(z + (1.0 - s_val) * v)
+    finally:
+      if native is not None:
+        self._native_spectrum_stats = dict(real_calls=native.real_calls, forecast_calls=native.forecast_calls)
+        native.close()
 
     if events:
       events[1].record(stream)
     else:
       self._denoise_seconds = perf_counter() - sample_start
-    self.memory.offload_cond()
+    # Drop per-step allocations before budgeting the full resolution VAE.
+    del forward, v, references, llm_features, inputs
+    packed_z = None
+    text_cache.clear()
+    conditioning.clear()
+    if cancel_callback and cancel_callback():
+      raise InterruptedError('Ideogram 4.6 generation cancelled')
+    if accelerator is not None and accelerator.probe:
+      if not retain:
+        self.memory.offload_cond()
+      return []
+    # Re-check after sampling. Never retain weights at the expense of
+    # switching the user's full-frame decode to a tiled one.
+    self._resident46 = auto_memory and can_retain(self, pixels)
+    if not self._resident46:
+      self.memory.offload_cond()
     self.memory.ensure_vae_on_gpu()
     if phase_callback: phase_callback('Decoding')
     decode_options = {'selected': vae_decode_mode} if vae_decode_mode is not None else {}
@@ -663,7 +775,11 @@ class Ideogram46Pipeline(Ideogram4Pipeline):
         else image
         for image, references in zip(images, per_prompt_references)
       ]
-    self.memory.offload_vae()
+    if not self._resident46 or not can_retain(self, pixels):
+      self.memory.offload_vae()
+      if self._resident46:
+        self.memory.offload_cond()
+        self._resident46 = False
     if events:
       events[1].synchronize()
       self._denoise_seconds = events[0].elapsed_time(events[1]) / 1000

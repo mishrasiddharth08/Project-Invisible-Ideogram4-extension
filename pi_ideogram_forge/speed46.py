@@ -7,6 +7,7 @@ import math
 from PIL import Image
 
 MODE_KEY = 'pi_i46_render_mode'
+AUTO_KEY = 'pi_i46_auto_performance'
 NATIVE = 'Native'
 FAST = 'Fast output (1024 px + Lanczos)'
 MODES = (NATIVE, FAST)
@@ -96,6 +97,13 @@ def finish_image(image, requested):
 
 
 def register_settings(shared, gr):
+    if AUTO_KEY not in shared.opts.data_labels:
+        auto = shared.OptionInfo(True, 'Automatic batch optimization (Ideogram 4.6)',
+            section=('pi_i46_high_resolution', 'Ideogram 4.6 high resolution'))
+        auto.category_id = 'sd'
+        shared.opts.add_option(AUTO_KEY, auto.info(
+            'Reuse matching prompts and reference inputs, keep weights on the GPU when memory allows, '
+            'and follow Forge live preview settings. Keeps your chosen resolution and steps.'))
     if MODE_KEY in shared.opts.data_labels:
         return
     info = shared.OptionInfo(NATIVE, 'Ideogram 4.6 render mode', gr.Dropdown,

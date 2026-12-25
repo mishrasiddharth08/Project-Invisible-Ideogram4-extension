@@ -7,6 +7,7 @@ consecutive reused evaluation; both guidance branches own separate histories.
 from contextvars import ContextVar
 from functools import wraps
 import math
+import sys
 import torch
 
 _session = ContextVar('ideogram_first_block_cache', default=None)
@@ -43,9 +44,14 @@ def run_blocks(model, h, *, branch, attn_mask, cos, sin, adaln_input):
     state = _session.get()
     call = dict(attn_mask=attn_mask, cos=cos, sin=sin, adaln_input=adaln_input)
     if state is None or len(model.layers) < 2:
-        for layer in model.layers:
-            h = layer(h, **call)
-        return h
+        def full(value=h):
+            for layer in model.layers:
+                value = layer(value, **call)
+            return value
+        api = sys.modules.get('pi_accelerator.api')
+        if state is None and getattr(api, 'PROTOCOL', None) == 1:
+            return api.stack(model, branch, h, full)
+        return full()
     state['calls'] += 1
     key = (id(model), branch)
     step, total = state['step'], state['total']

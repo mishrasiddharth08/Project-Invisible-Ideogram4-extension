@@ -13,14 +13,20 @@ class BlockStreamer:
     def __init__(self, modules, device):
         self.device = torch.device(device)
         self._handles = []
-        self._modules = list(modules)
+        self._modules = list(dict.fromkeys(modules))
 
     def install(self):
         if self._handles:
             return
-        for module in self._modules:
-            self._handles.append(module.register_forward_pre_hook(self._upload))
-            self._handles.append(module.register_forward_hook(self._park, always_call=True))
+        try:
+            for module in self._modules:
+                self._handles.append(module.register_forward_pre_hook(self._upload))
+                self._handles.append(module.register_forward_hook(self._park, always_call=True))
+        except Exception:
+            # Registration can fail halfway through. Do not leave an upload
+            # hook without its matching park hook, or retain model references.
+            self.remove()
+            raise
 
     def _upload(self, module, args):
         module.to(device=self.device)

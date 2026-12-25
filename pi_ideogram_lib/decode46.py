@@ -1,14 +1,18 @@
 """Memory-bounded decode through Forge's own overlapping tile implementation.
 
 Tiles change GroupNorm/global-attention context, so pixel equivalence is not
-claimed. Auto uses a conservative activation estimate, never an OOM as a probe.
+claimed. Auto estimates activation memory and recovers from full-decode CUDA OOM.
 """
 from __future__ import annotations
+
+import gc
+import logging
 
 import torch
 from PIL import Image
 
 MODE_KEY = 'pi_i46_vae_decode_mode'
+logger = logging.getLogger(__name__)
 
 
 def mode(request=None):
@@ -24,18 +28,21 @@ def mode(request=None):
     return value
 
 
-def should_tile(device, height, width, dtype, selected):
+def should_tile(device, height, width, dtype, selected, batch_size=1):
     if selected != 'Auto':
         return selected == 'Always tiled'
     if torch.device(device).type != 'cuda':
         return height * width > 2048 * 2048
     try:
         free, _ = torch.cuda.mem_get_info(device)
+        # Driver free memory excludes reusable blocks in PyTorch's allocator.
+        reusable = max(0, torch.cuda.memory_reserved(device) - torch.cuda.memory_allocated(device))
+        free += reusable
     except (RuntimeError, ValueError):
         return height * width > 2048 * 2048
     # Twelve concurrently retained equivalents of 128-channel full-size features.
     # This deliberately overestimates; CUDA conv workspaces also consume memory.
-    estimate = height * width * 128 * torch.tensor([], dtype=dtype).element_size() * 12
+    estimate = batch_size * height * width * 128 * torch.tensor([], dtype=dtype).element_size() * 12
     return estimate > free * 0.75
 
 
@@ -49,11 +56,22 @@ def decode(pipe, z, *, grid_h, grid_w, selected=None):
     patch = pipe.config.patch_size
     height = grid_h * patch * pipe.config.ae_scale_factor
     width = grid_w * patch * pipe.config.ae_scale_factor
-    tiled = should_tile(pipe.device, height, width, pipe.dtype, selected or mode())
+    selected = selected or mode()
+    tiled = should_tile(pipe.device, height, width, pipe.dtype, selected, z.shape[0])
     pipe._vae_decode_mode = 'Forge tiled 64 / overlap 16' if tiled else 'full frame'
     if not tiled:
         from .pipeline import Ideogram4Pipeline
-        return Ideogram4Pipeline._decode(pipe, z, grid_h=grid_h, grid_w=grid_w)
+        try:
+            return Ideogram4Pipeline._decode(pipe, z, grid_h=grid_h, grid_w=grid_w)
+        except torch.cuda.OutOfMemoryError:
+            if selected != 'Auto' or torch.device(pipe.device).type != 'cuda':
+                raise
+        # Leave the exception handler first: its traceback retains failed tensors.
+        gc.collect()
+        with torch.cuda.device(pipe.device):
+            torch.cuda.empty_cache()
+        logger.warning('Full VAE decode exhausted CUDA memory; retrying with Forge tiles')
+        pipe._vae_decode_mode = 'Forge tiled 64 / overlap 16'
     z = z * pipe.latent_scale + pipe.latent_shift
     channels = z.shape[-1] // (patch * patch)
     latents = z.reshape(z.shape[0], grid_h, grid_w, patch, patch, channels)

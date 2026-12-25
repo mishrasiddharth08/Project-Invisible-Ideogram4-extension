@@ -81,7 +81,7 @@ def test_finish_resizes_to_exact_requested_pixels_and_returns_same_image_when_na
 
 def test_setting_registration_is_native_by_default_and_idempotent():
     class Info:
-        def __init__(self, default, label, component, args, section):
+        def __init__(self, default, label, component=None, args=None, section=None):
             self.default, self.label, self.args = default, label, args
         def info(self, value):
             self.help = value
@@ -93,6 +93,7 @@ def test_setting_registration_is_native_by_default_and_idempotent():
     shared = SimpleNamespace(opts=Options(), OptionInfo=Info)
     speed46.register_settings(shared, SimpleNamespace(Dropdown=object))
     speed46.register_settings(shared, SimpleNamespace(Dropdown=object))
-    assert list(shared.opts.data_labels) == [speed46.MODE_KEY]
+    assert list(shared.opts.data_labels) == [speed46.AUTO_KEY, speed46.MODE_KEY]
+    assert shared.opts.data_labels[speed46.AUTO_KEY].default is True
     info = shared.opts.data_labels[speed46.MODE_KEY]
     assert info.default == speed46.NATIVE and info.args['choices'] == list(speed46.MODES)

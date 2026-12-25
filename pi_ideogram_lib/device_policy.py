@@ -20,8 +20,13 @@ def compute_dtype(device='cuda', requested=torch.bfloat16):
     if device.type == 'cuda':
         try:
             with torch.cuda.device(device):
-                if torch.cuda.is_bf16_supported():
+                # Older NVIDIA devices may allocate emulated BF16 while the
+                # kernels needed by the transformer cannot execute it.
+                if torch.cuda.is_bf16_supported(including_emulation=False):
                     return torch.bfloat16
+        except TypeError:
+            if torch.version.hip or torch.cuda.get_device_capability(device)[0] >= 8:
+                return torch.bfloat16
         except (AttributeError, RuntimeError):
             pass
     # FP16 has a narrower exponent range and is not a safe blanket substitute

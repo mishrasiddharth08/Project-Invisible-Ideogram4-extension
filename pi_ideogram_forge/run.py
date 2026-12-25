@@ -328,8 +328,7 @@ def _maybe_download_adapters(opts: dict) -> None:
     missing adapter is worth one clear line rather than a silent fallback.
     """
     try:
-        from pi_ideogram_lib.detect import lora_search_dirs
-        from pi_ideogram_assets.downloader import wanted_adapters, _on_disk, ASSET_LABELS
+        from pi_ideogram_assets.downloader import _on_disk, wanted_adapters
         from pi_ideogram_assets.links import ADAPTERS
     except Exception:
         return
@@ -705,7 +704,7 @@ def _take_over_locked(runner, p):
             selected = request_ideogram_file(p)
             if is_ideogram46_checkpoint(selected):
                 from .generate46 import generate46
-                return generate46(p, selected, _request_additional_modules(p), _get_pipeline)
+                return generate46(p, selected, _request_additional_modules(p), _get_pipeline, runner=runner)
             validate_request(p)
             from pi_ideogram_lib.native_sampling import resolve_request
             native_sampler = resolve_request(p)

@@ -82,7 +82,8 @@ def attention46(q, k, v, attn_mask=None):
                  and q.dtype in (torch.float16, torch.bfloat16)
                  and getattr(fn, "__name__", "") == "attention_sage"
                  and os.environ.get("PI_I46_FLASH_ATTENTION", "1") != "0")
-    if use_flash and (q.device, q.dtype) not in _flash_unavailable:
+    if (use_flash and (q.device, q.dtype) not in _flash_unavailable
+            and torch.cuda.get_device_capability(q.device)[0] >= 8):
         flash = _flash_attention()
         if flash is not None:
             try:

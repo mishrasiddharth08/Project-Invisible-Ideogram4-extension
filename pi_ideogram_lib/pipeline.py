@@ -647,6 +647,7 @@ class Ideogram4Pipeline:
     spectrum=None,
     native_spectrum=None,
     sampler_request=None,
+    accelerator=None,
     first_block_cache: float = 0.0,
     init_image: Image.Image | None = None,
     strength: float = 1.0,
@@ -765,6 +766,11 @@ class Ideogram4Pipeline:
       sigmas = build_sigmas(sampler_request, official_sigmas,
                             width=width, height=height, device=self.device)
       native_steps = len(sigmas) - 1
+      if accelerator is not None:
+        grid = [1. / (1. + sigma) for sigma in sigmas.double().tolist()]
+        guide = [float(gw_per_step[num_steps - 1 - int(torch.argmin((flow_times[:-1] - t).abs()))])
+                 for t in grid[:-1]]
+        accelerator.bind(grid, guide)
 
     # SPEED + VRAM: identical prompts + size reuses packed inputs and features.
     # Store only TEXT features in bf16, not thousands of zero image slots.
@@ -1033,6 +1039,8 @@ class Ideogram4Pipeline:
               previous is not None and (previous[0] == _step_idx or sigma_value >= previous[1])):
             native.reset()
           indices = torch.arange(batch_size, device=self.device)
+          if accelerator is not None:
+            accelerator.begin(_step_idx, z, t_val, gw_i)
           pos_v = native_velocity(0, forward_cond) if native is not None else forward_cond(z, t, indices)
           if gw_i != 1.:
             neg_v = native_velocity(1, forward_uncond) if native is not None else forward_uncond(z, t, indices)
@@ -1041,6 +1049,8 @@ class Ideogram4Pipeline:
             velocity = pos_v
           if spectrum_notice:
             direct_calls += 1 + int(gw_i != 1.)
+          if accelerator is not None:
+            accelerator.end(velocity)
           endpoint = z + (1. - t_val) * velocity
           if first_step_undo is not None:
             first_step_undo()
@@ -1154,6 +1164,8 @@ class Ideogram4Pipeline:
     text_projection_cache.clear()
     self.memory.offload_uncond()
     self.memory.offload_cond()
+    if accelerator is not None and accelerator.probe:
+      return []
     self.memory.ensure_vae_on_gpu()
     out = self._decode(z, grid_h=grid_h, grid_w=grid_w)
     _ph["decode"] += (_time.perf_counter() - _t_dec) * 1000.0
